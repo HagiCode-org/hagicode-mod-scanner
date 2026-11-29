@@ -16,4 +16,11 @@ in the licenses/ folder.
   Notices: licenses/dotnet-LICENSE.TXT and licenses/dotnet-THIRD-PARTY-NOTICES.TXT.
   The .NET runtime itself is not bundled. Consumers must provide Microsoft.NETCore.App 10.0.15.
 
-The built-in rule pack (rules/built-in-rules.v1.json) is part of this repository and is covered by LICENSE.
+The built-in rule pack (rules/built-in-rules.v1.json) is part of this repository and is covered by LICENSE, except for
+the rules whose id starts with SD-CAPA-.
+
+- Rules SD-CAPA-NNN are derived from capa-rules (https://github.com/mandiant/capa-rules), Copyright Mandiant / Google,
+  Apache License 2.0. Each carries the original rule name, its ATT&CK and MBC identifiers and the revision it was read
+  at in its `source` block. They were converted by scripts/import-capa-rules.py into this pack's rule format: only the
+  list of .NET APIs, the technique identifiers and the name are kept; the condition language, scopes, examples and
+  descriptions are not. License text: licenses/capa-rules.txt.
