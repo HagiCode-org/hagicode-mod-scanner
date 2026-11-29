@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "ruleSetVersion": "1.0.0",
+  "requestId": "golden-missing-target",
+  "outcome": "failed",
+  "diagnostics": [],
+  "coverage": {
+    "status": "notAnalyzed",
+    "reasons": [
+      {
+        "code": "target-missing",
+        "path": "Missing.dll",
+        "detail": "missing"
+      }
+    ],
+    "targets": [
+      {
+        "path": "Missing.dll",
+        "status": "missing",
+        "reason": "missing",
+        "methodsAnalyzed": 0,
+        "methodsSkipped": 0
+      }
+    ],
+    "dependencies": [],
+    "analyzedEntries": 0,
+    "skippedEntries": 1,
+    "unresolvedReferences": [],
+    "gameProvidedReferences": [],
+    "nativeFiles": []
+  },
+  "findings": [],
+  "gameId": "probably-stolen",
+  "modRef": {
+    "source": "Local",
+    "id": "golden-mod"
+  },
+  "snapshotId": "golden-snap",
+  "fingerprints": {},
+  "scopeSource": "declared",
+  "declaredCapabilities": [],
+  "capabilityDeclarationStatus": "unavailable"
+}

@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "ruleSetVersion": "1.0.0",
+  "rules": [
+    {
+      "id": "SD-PROCESS-001",
+      "category": "process",
+      "explanationKey": "scan.rule.process",
+      "kind": "call",
+      "match": [
+        { "type": "System.Diagnostics.Process", "methods": [ "Start" ] }
+      ]
+    },
+    {
+      "id": "SD-FILE-001",
+      "category": "files",
+      "explanationKey": "scan.rule.files",
+      "kind": "call",
+      "match": [
+        {
+          "type": "System.IO.File",
+          "methods": [
+            "AppendAllLines", "AppendAllText", "Copy", "Create", "Delete", "Move",
+            "OpenWrite", "Replace", "WriteAllBytes", "WriteAllLines", "WriteAllText"
+          ]
+        },
+        {
+          "type": "System.IO.Directory",
+          "methods": [ "CreateDirectory", "Delete", "Move" ]
+        }
+      ]
+    },
+    {
+      "id": "SD-NET-001",
+      "category": "network",
+      "explanationKey": "scan.rule.network",
+      "kind": "call",
+      "match": [
+        { "type": "System.Net.WebClient" },
+        { "type": "System.Net.Http.HttpClient" },
+        { "type": "System.Net.Sockets.Socket" },
+        { "type": "System.Net.Sockets.TcpClient" },
+        { "type": "System.Net.Sockets.UdpClient" }
+      ]
+    },
+    {
+      "id": "SD-DYNLOAD-001",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.dynamic",
+      "kind": "call",
+      "match": [
+        {
+          "type": "System.Reflection.Assembly",
+          "methods": [ "Load", "LoadFile", "LoadFrom", "LoadWithPartialName", "UnsafeLoadFrom" ]
+        },
+        {
+          "type": "System.Runtime.Loader.AssemblyLoadContext",
+          "methods": [ "Load", "LoadFromAssemblyName", "LoadFromAssemblyPath", "LoadFromStream", "LoadUnmanagedDll" ]
+        }
+      ]
+    },
+    {
+      "id": "SD-PINVOKE-001",
+      "category": "native",
+      "explanationKey": "scan.rule.native",
+      "kind": "pinvoke",
+      "match": []
+    }
+  ],
+  "capabilityMappings": {
+    "probably-stolen": {
+      "SD-PROCESS-001": "process"
+    },
+    "duckov": {}
+  },
+  "trustedReferencePrefixes": [
+    "System",
+    "mscorlib",
+    "netstandard",
+    "Microsoft.CSharp",
+    "WindowsBase"
+  ]
+}

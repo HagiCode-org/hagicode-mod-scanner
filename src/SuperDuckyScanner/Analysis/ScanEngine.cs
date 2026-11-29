@@ -1,0 +1,403 @@
+using SuperDucky.Scanner.Protocol;
+using SuperDucky.Scanner.Rules;
+
+namespace SuperDucky.Scanner.Analysis;
+
+/// <summary>
+/// Turns a request into a report. Every input is a staged copy under the request's input root; the engine
+/// never opens a path outside that root and never executes mod code.
+/// </summary>
+public static class ScanEngine
+{
+    public const long DefaultMaxAssemblyBytes = 64L * 1024 * 1024;
+    public const long HardMaxAssemblyBytes = 256L * 1024 * 1024;
+    public const int MaxFindings = 5000;
+    /// <summary>Dependency candidates beyond this count are not read; the gap is reported.</summary>
+    public const int MaxDependencies = 256;
+
+    public static ScanReport Run(ScanRequest request, RulePack rules, string scannerVersion)
+    {
+        var report = new ScanReport
+        {
+            ScannerVersion = scannerVersion,
+            RuleSetVersion = rules.RuleSetVersion,
+            RequestId = request.RequestId ?? "",
+            GameId = request.GameId ?? "",
+            ModRef = request.ModRef ?? new ModRef(),
+            SnapshotId = request.SnapshotId ?? "",
+            Fingerprints = new Dictionary<string, string>(request.Fingerprints ?? new(), StringComparer.Ordinal),
+            ScopeSource = request.Scope?.Source ?? "unavailable",
+            DeclaredCapabilities = request.Capabilities?.Declared?.Select(c => c.Trim().ToLowerInvariant()).Distinct().ToList() ?? new(),
+            CapabilityDeclarationStatus = request.Capabilities?.Status == "known" ? "known" : "unavailable",
+        };
+
+        var problem = Validate(request);
+        if (problem is not null)
+        {
+            report.Outcome = "failed";
+            report.Diagnostics.Add(new Diagnostic { Code = problem });
+            return report;
+        }
+
+        var maxBytes = Math.Clamp(request.MaxAssemblyBytes ?? DefaultMaxAssemblyBytes, 1, HardMaxAssemblyBytes);
+        var root = Path.GetFullPath(request.InputRoot);
+        var reasons = new List<ReasonEntry>();
+
+        var trusted = rules.TrustedReferencePrefixes;
+        var gameProvided = request.GameProvidedReferences ?? new List<string>();
+
+        var hits = new List<(string Path, RawHit Hit, InspectionResult Inspection)>();
+        var unresolved = new SortedSet<string>(StringComparer.Ordinal);
+        var unresolvedList = new List<ReferenceEntry>();
+        var gameReferences = new List<ReferenceEntry>();
+        var seenGameReferences = new HashSet<string>(StringComparer.Ordinal);
+
+        var targets = request.Scope?.Targets ?? new List<TargetInput>();
+        var scopeAvailable = request.Scope?.Source is "declared" or "discovered" && targets.Count > 0;
+        var targetNames = new Dictionary<string, int>(StringComparer.Ordinal);
+        var targetReferences = new List<(string Path, string? Name, List<string> References)>();
+
+        if (scopeAvailable)
+        {
+            foreach (var target in targets)
+            {
+                var targetPath = target.Path ?? "";
+                var result = new TargetResult { Path = targetPath };
+                report.Coverage.Targets.Add(result);
+
+                if (!target.Captured)
+                {
+                    result.Status = target.Reason switch
+                    {
+                        "missing" => "missing",
+                        "tooLarge" or "total-size-limit" => "tooLarge",
+                        _ => "rejected",
+                    };
+                    result.Reason = target.Reason ?? "not-captured";
+                    continue;
+                }
+
+                var bytes = ReadStaged(root, targetPath, maxBytes, out var status, out var reason);
+                if (bytes is null)
+                {
+                    result.Status = status;
+                    result.Reason = reason;
+                    continue;
+                }
+
+                var inspection = AssemblyInspector.Inspect(bytes, rules);
+                result.Status = inspection.State switch
+                {
+                    InspectionState.Analyzed => "analyzed",
+                    InspectionState.Corrupt => "corrupt",
+                    _ => "notManaged",
+                };
+                result.Reason = inspection.Reason;
+                result.MethodsAnalyzed = inspection.MethodsAnalyzed;
+                result.MethodsSkipped = inspection.MethodsSkipped;
+                if (inspection.State != InspectionState.Analyzed) continue;
+
+                foreach (var token in inspection.UndecodableMethodTokens)
+                {
+                    reasons.Add(new ReasonEntry { Code = "method-il-undecodable", Path = targetPath, Detail = token });
+                }
+
+                if (inspection.AssemblyName is { } name)
+                    targetNames[name] = targetNames.GetValueOrDefault(name) + 1;
+                targetReferences.Add((targetPath, inspection.AssemblyName, inspection.AssemblyReferences));
+
+                foreach (var hit in inspection.Hits)
+                {
+                    hits.Add((targetPath, hit, inspection));
+                }
+            }
+        }
+
+        var dependencies = ReadDependencyNames(request, root, maxBytes, report.Coverage.Dependencies, reasons);
+        foreach (var (targetPath, name, references) in targetReferences)
+        {
+            foreach (var reference in references)
+            {
+                if (reference == name || IsTrusted(reference, trusted)) continue;
+                var candidates = targetNames.GetValueOrDefault(reference) + dependencies.GetValueOrDefault(reference);
+                if (candidates == 1) continue;
+                if (candidates > 1)
+                {
+                    reasons.Add(new ReasonEntry { Code = "reference-ambiguous", Path = targetPath, Detail = reference });
+                }
+                else if (gameProvided.Any(p => Matches(reference, p)))
+                {
+                    if (seenGameReferences.Add(reference + "\n" + targetPath))
+                        gameReferences.Add(new ReferenceEntry { Assembly = reference, ReferencedBy = targetPath });
+                    continue;
+                }
+                if (unresolved.Add(reference + "\n" + targetPath))
+                    unresolvedList.Add(new ReferenceEntry { Assembly = reference, ReferencedBy = targetPath });
+            }
+        }
+
+        foreach (var result in report.Coverage.Targets.Where(t => t.Status != "analyzed"))
+        {
+            reasons.Add(new ReasonEntry { Code = "target-" + result.Status, Path = result.Path, Detail = result.Reason });
+        }
+
+        report.Coverage.GameProvidedReferences = gameReferences.OrderBy(r => r.Assembly, StringComparer.Ordinal).ThenBy(r => r.ReferencedBy, StringComparer.Ordinal).ToList();
+        report.Coverage.UnresolvedReferences = unresolvedList.OrderBy(r => r.Assembly, StringComparer.Ordinal).ThenBy(r => r.ReferencedBy, StringComparer.Ordinal).ToList();
+        foreach (var reference in report.Coverage.UnresolvedReferences)
+        {
+            reasons.Add(new ReasonEntry { Code = "reference-unresolved", Path = reference.ReferencedBy, Detail = reference.Assembly });
+        }
+
+        foreach (var native in (request.NativeFiles ?? new List<string>()).OrderBy(p => p, StringComparer.Ordinal))
+        {
+            report.Coverage.NativeFiles.Add(new NativeEntry { Path = native });
+            reasons.Add(new ReasonEntry { Code = "native-binary-uncovered", Path = native });
+        }
+
+        report.Findings = BuildFindings(hits, request, rules, report, reasons);
+        Finish(report, request, reasons, scopeAvailable);
+        return report;
+    }
+
+    private static string? Validate(ScanRequest request)
+    {
+        if (request.SchemaVersion != Wire.SchemaVersion) return "unsupported-schema";
+        if (string.IsNullOrWhiteSpace(request.RequestId) || request.RequestId.Length > 128) return "request-invalid";
+        if (string.IsNullOrWhiteSpace(request.GameId)) return "request-invalid";
+        if (string.IsNullOrWhiteSpace(request.InputRoot) || !Path.IsPathRooted(request.InputRoot)) return "input-root-invalid";
+        if (!Directory.Exists(request.InputRoot)) return "input-root-missing";
+        return null;
+    }
+
+    private static Dictionary<string, int> ReadDependencyNames(
+        ScanRequest request,
+        string root,
+        long maxBytes,
+        List<DependencyResult> results,
+        List<ReasonEntry> reasons)
+    {
+        var resolved = new Dictionary<string, int>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var dependency in request.Dependencies ?? new List<DependencyInput>())
+        {
+            var result = new DependencyResult { Path = dependency.Path ?? "" };
+            results.Add(result);
+            if (index++ >= MaxDependencies)
+            {
+                result.Status = "rejected";
+                reasons.Add(new ReasonEntry { Code = "dependency-rejected", Path = result.Path, Detail = "count-limit" });
+                continue;
+            }
+
+            if (!dependency.Captured)
+            {
+                result.Status = dependency.Reason == "missing" ? "missing" : "rejected";
+                reasons.Add(new ReasonEntry { Code = "dependency-" + result.Status, Path = result.Path, Detail = dependency.Reason });
+                continue;
+            }
+
+            var bytes = ReadStaged(root, dependency.Path, maxBytes, out var status, out var reason);
+            if (bytes is null)
+            {
+                result.Status = status;
+                reasons.Add(new ReasonEntry { Code = "dependency-" + status, Path = result.Path, Detail = reason });
+                continue;
+            }
+
+            var inspection = AssemblyInspector.InspectReference(bytes);
+            if (inspection.State != InspectionState.Analyzed || inspection.AssemblyName is null)
+            {
+                result.Status = inspection.State == InspectionState.Corrupt ? "corrupt" : "notManaged";
+                reasons.Add(new ReasonEntry { Code = "dependency-" + result.Status, Path = result.Path, Detail = inspection.Reason });
+                continue;
+            }
+
+            result.Status = "resolved";
+            result.Assembly = inspection.AssemblyName;
+            resolved[inspection.AssemblyName] = resolved.GetValueOrDefault(inspection.AssemblyName) + 1;
+        }
+
+        return resolved;
+    }
+
+    /// <summary>Reads a staged file after checking its path and size. Nothing outside the root is opened.</summary>
+    private static byte[]? ReadStaged(string root, string? relative, long maxBytes, out string status, out string? reason)
+    {
+        var path = StagedPath.Resolve(root, relative);
+        if (path is null)
+        {
+            status = "rejected";
+            reason = "unsafe-path";
+            return null;
+        }
+
+        var info = new FileInfo(path);
+        if (!info.Exists)
+        {
+            status = "missing";
+            reason = "missing";
+            return null;
+        }
+
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null)
+        {
+            status = "rejected";
+            reason = "link";
+            return null;
+        }
+
+        if (info.Length > maxBytes)
+        {
+            status = "tooLarge";
+            reason = "size-limit";
+            return null;
+        }
+
+        try
+        {
+            status = "analyzed";
+            reason = null;
+            return File.ReadAllBytes(path);
+        }
+        catch (IOException)
+        {
+            status = "unreadable";
+            reason = "io-error";
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            status = "unreadable";
+            reason = "access-denied";
+            return null;
+        }
+    }
+
+    private static bool IsTrusted(string assembly, IReadOnlyList<string> prefixes) =>
+        prefixes.Any(p => Matches(assembly, p));
+
+    private static bool Matches(string assembly, string prefix) =>
+        assembly == prefix || assembly.StartsWith(prefix + ".", StringComparison.Ordinal);
+
+    private static List<FindingResult> BuildFindings(
+        List<(string Path, RawHit Hit, InspectionResult Inspection)> hits,
+        ScanRequest request,
+        RulePack rules,
+        ScanReport report,
+        List<ReasonEntry> reasons)
+    {
+        var declaredKnown = report.CapabilityDeclarationStatus == "known";
+        var declared = new HashSet<string>(report.DeclaredCapabilities, StringComparer.OrdinalIgnoreCase);
+
+        var findings = hits.Select(entry =>
+        {
+            var hit = entry.Hit;
+            return new FindingResult
+            {
+                RuleId = hit.Rule.Id,
+                Category = hit.Rule.Category,
+                ExplanationKey = hit.Rule.ExplanationKey,
+                Assembly = entry.Path,
+                ModuleName = entry.Inspection.ModuleName,
+                ModuleMvid = entry.Inspection.ModuleMvid,
+                Method = new MethodLocation
+                {
+                    DeclaringType = hit.DeclaringType,
+                    Name = hit.MethodName,
+                    Signature = hit.MethodSignature,
+                    Token = hit.MethodToken,
+                },
+                IlOffset = hit.IlOffset,
+                MatchedTarget = hit.MatchedTarget,
+                MetadataLocation = hit.MetadataLocation,
+                CapabilityComparison = Compare(rules, report.GameId, hit.Rule.Id, declaredKnown, declared),
+            };
+        })
+        .OrderBy(f => f.Assembly, StringComparer.Ordinal)
+        .ThenBy(f => f.Method.Token, StringComparer.Ordinal)
+        .ThenBy(f => f.IlOffset ?? -1)
+        .ThenBy(f => f.RuleId, StringComparer.Ordinal)
+        .ThenBy(f => f.MatchedTarget, StringComparer.Ordinal)
+        .ToList();
+
+        if (findings.Count > MaxFindings)
+        {
+            findings = findings.Take(MaxFindings).ToList();
+            report.Diagnostics.Add(new Diagnostic { Code = "findings-truncated", Detail = MaxFindings.ToString() });
+            reasons.Add(new ReasonEntry { Code = "findings-truncated", Detail = MaxFindings.ToString() });
+        }
+
+        return findings;
+    }
+
+    /// <summary>
+    /// The capability comparison for one finding. Unavailable declarations come first; a known declaration
+    /// without a confirmed mapping is unmapped. Nothing falls back to another game's mapping.
+    /// </summary>
+    private static CapabilityComparison Compare(RulePack rules, string gameId, string ruleId, bool declaredKnown, HashSet<string> declared)
+    {
+        if (!declaredKnown) return new CapabilityComparison { Status = "unavailable" };
+
+        var capability = rules.MappedCapability(gameId, ruleId);
+        if (capability is null) return new CapabilityComparison { Status = "unmapped" };
+
+        return new CapabilityComparison
+        {
+            Status = declared.Contains(capability) ? "declared" : "undeclared",
+            Capability = capability,
+        };
+    }
+
+    private static void Finish(ScanReport report, ScanRequest request, List<ReasonEntry> reasons, bool scopeAvailable)
+    {
+        var coverage = report.Coverage;
+        coverage.Reasons = reasons
+            .OrderBy(r => r.Code, StringComparer.Ordinal)
+            .ThenBy(r => r.Path, StringComparer.Ordinal)
+            .ThenBy(r => r.Detail, StringComparer.Ordinal)
+            .ToList();
+
+        var analyzed = coverage.Targets.Count(t => t.Status == "analyzed");
+        coverage.AnalyzedEntries = analyzed;
+        coverage.SkippedEntries = coverage.Targets.Count(t => t.Status != "analyzed") + coverage.NativeFiles.Count;
+
+        if (!scopeAvailable)
+        {
+            report.Outcome = "completed";
+            coverage.Status = "notAnalyzed";
+            var reason = request.Scope?.Source is null or "unavailable" ? "scope-unavailable" : "no-managed-targets";
+            var detail = request.Scope?.Reason;
+            coverage.Reasons.Insert(0, new ReasonEntry { Code = reason, Detail = detail });
+            return;
+        }
+
+        if (analyzed == 0)
+        {
+            report.Outcome = "failed";
+            coverage.Status = "notAnalyzed";
+            return;
+        }
+
+        report.Outcome = "completed";
+        coverage.Status = coverage.Reasons.Count > 0 ? "partial" : "complete";
+    }
+}
+
+/// <summary>Resolves a manifest-relative path under the staged input root, refusing anything unsafe.</summary>
+internal static class StagedPath
+{
+    public static string? Resolve(string root, string? relative)
+    {
+        if (string.IsNullOrWhiteSpace(relative)) return null;
+        if (Path.IsPathRooted(relative) || relative.Contains(':') || relative.StartsWith('/') || relative.StartsWith('\\'))
+            return null;
+
+        var segments = relative.Split('/', '\\');
+        if (segments.Any(s => s.Length == 0 || s == "." || s == ".."))
+            return null;
+
+        var path = Path.GetFullPath(Path.Combine(root, Path.Combine(segments)));
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        return path.StartsWith(prefix, StringComparison.Ordinal) ? path : null;
+    }
+}

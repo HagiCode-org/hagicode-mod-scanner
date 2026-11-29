@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "ruleSetVersion": "1.0.0",
+  "requestId": "golden-quiet",
+  "outcome": "completed",
+  "diagnostics": [],
+  "coverage": {
+    "status": "complete",
+    "reasons": [],
+    "targets": [
+      {
+        "path": "Quiet.dll",
+        "status": "analyzed",
+        "methodsAnalyzed": 2,
+        "methodsSkipped": 0
+      }
+    ],
+    "dependencies": [],
+    "analyzedEntries": 1,
+    "skippedEntries": 0,
+    "unresolvedReferences": [],
+    "gameProvidedReferences": [],
+    "nativeFiles": []
+  },
+  "findings": [],
+  "gameId": "probably-stolen",
+  "modRef": {
+    "source": "Local",
+    "id": "golden-mod"
+  },
+  "snapshotId": "golden-snap",
+  "fingerprints": {},
+  "scopeSource": "declared",
+  "declaredCapabilities": [],
+  "capabilityDeclarationStatus": "unavailable"
+}

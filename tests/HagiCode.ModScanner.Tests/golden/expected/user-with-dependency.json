@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "ruleSetVersion": "1.0.0",
+  "requestId": "golden-user-with-dependency",
+  "outcome": "completed",
+  "diagnostics": [],
+  "coverage": {
+    "status": "complete",
+    "reasons": [],
+    "targets": [
+      {
+        "path": "User.dll",
+        "status": "analyzed",
+        "methodsAnalyzed": 2,
+        "methodsSkipped": 0
+      }
+    ],
+    "dependencies": [
+      {
+        "path": "Dep.dll",
+        "status": "resolved",
+        "assembly": "Dep"
+      }
+    ],
+    "analyzedEntries": 1,
+    "skippedEntries": 0,
+    "unresolvedReferences": [],
+    "gameProvidedReferences": [],
+    "nativeFiles": []
+  },
+  "findings": [],
+  "gameId": "probably-stolen",
+  "modRef": {
+    "source": "Local",
+    "id": "golden-mod"
+  },
+  "snapshotId": "golden-snap",
+  "fingerprints": {},
+  "scopeSource": "declared",
+  "declaredCapabilities": [],
+  "capabilityDeclarationStatus": "unavailable"
+}

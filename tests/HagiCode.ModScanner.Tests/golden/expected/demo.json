@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "ruleSetVersion": "1.0.0",
+  "requestId": "golden-demo",
+  "outcome": "completed",
+  "diagnostics": [],
+  "coverage": {
+    "status": "complete",
+    "reasons": [],
+    "targets": [
+      {
+        "path": "Demo.dll",
+        "status": "analyzed",
+        "methodsAnalyzed": 2,
+        "methodsSkipped": 0
+      }
+    ],
+    "dependencies": [],
+    "analyzedEntries": 1,
+    "skippedEntries": 0,
+    "unresolvedReferences": [],
+    "gameProvidedReferences": [],
+    "nativeFiles": []
+  },
+  "findings": [
+    {
+      "ruleId": "SD-PROCESS-001",
+      "category": "process",
+      "explanationKey": "scan.rule.process",
+      "assembly": "Demo.dll",
+      "moduleName": "Demo",
+      "moduleMvid": "03646849-4f4b-4af7-9b5f-04b6e6dda155",
+      "method": {
+        "declaringType": "Demo.Entry",
+        "name": "Run",
+        "signature": "System.Void Run()",
+        "token": "0x06000001"
+      },
+      "ilOffset": 5,
+      "matchedTarget": "System.Diagnostics.Process.Start",
+      "capabilityComparison": {
+        "status": "unavailable"
+      }
+    },
+    {
+      "ruleId": "SD-FILE-001",
+      "category": "files",
+      "explanationKey": "scan.rule.files",
+      "assembly": "Demo.dll",
+      "moduleName": "Demo",
+      "moduleMvid": "03646849-4f4b-4af7-9b5f-04b6e6dda155",
+      "method": {
+        "declaringType": "Demo.Entry",
+        "name": "Run",
+        "signature": "System.Void Run()",
+        "token": "0x06000001"
+      },
+      "ilOffset": 21,
+      "matchedTarget": "System.IO.File.WriteAllText",
+      "capabilityComparison": {
+        "status": "unavailable"
+      }
+    },
+    {
+      "ruleId": "SD-NET-001",
+      "category": "network",
+      "explanationKey": "scan.rule.network",
+      "assembly": "Demo.dll",
+      "moduleName": "Demo",
+      "moduleMvid": "03646849-4f4b-4af7-9b5f-04b6e6dda155",
+      "method": {
+        "declaringType": "Demo.Entry",
+        "name": "Run",
+        "signature": "System.Void Run()",
+        "token": "0x06000001"
+      },
+      "ilOffset": 26,
+      "matchedTarget": "System.Net.Http.HttpClient..ctor",
+      "capabilityComparison": {
+        "status": "unavailable"
+      }
+    },
+    {
+      "ruleId": "SD-DYNLOAD-001",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.dynamic",
+      "assembly": "Demo.dll",
+      "moduleName": "Demo",
+      "moduleMvid": "03646849-4f4b-4af7-9b5f-04b6e6dda155",
+      "method": {
+        "declaringType": "Demo.Entry",
+        "name": "Run",
+        "signature": "System.Void Run()",
+        "token": "0x06000001"
+      },
+      "ilOffset": 37,
+      "matchedTarget": "System.Reflection.Assembly.LoadFrom",
+      "capabilityComparison": {
+        "status": "unavailable"
+      }
+    },
+    {
+      "ruleId": "SD-PINVOKE-001",
+      "category": "native",
+      "explanationKey": "scan.rule.native",
+      "assembly": "Demo.dll",
+      "moduleName": "Demo",
+      "moduleMvid": "03646849-4f4b-4af7-9b5f-04b6e6dda155",
+      "method": {
+        "declaringType": "Demo.Entry",
+        "name": "GetTick",
+        "signature": "System.UInt32 GetTick()",
+        "token": "0x06000002"
+      },
+      "matchedTarget": "kernel32.dll!GetTickCount",
+      "metadataLocation": "0x06000002",
+      "capabilityComparison": {
+        "status": "unavailable"
+      }
+    }
+  ],
+  "gameId": "probably-stolen",
+  "modRef": {
+    "source": "Local",
+    "id": "golden-mod"
+  },
+  "snapshotId": "golden-snap",
+  "fingerprints": {},
+  "scopeSource": "declared",
+  "declaredCapabilities": [],
+  "capabilityDeclarationStatus": "unavailable"
+}

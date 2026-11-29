@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "requestId": "golden-user-undeclared-dependency",
+  "gameId": "probably-stolen",
+  "modRef": { "source": "Local", "id": "golden-mod" },
+  "snapshotId": "golden-snap",
+  "inputRoot": "{{INPUT_ROOT}}",
+  "scope": {
+    "source": "declared",
+    "targets": [{ "path": "User.dll", "captured": true }],
+    "inputs": []
+  },
+  "dependencies": [],
+  "nativeFiles": [],
+  "gameProvidedReferences": [],
+  "fingerprints": {},
+  "capabilities": { "status": "unavailable", "declared": [] }
+}
