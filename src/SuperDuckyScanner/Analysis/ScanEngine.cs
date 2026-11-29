@@ -325,6 +325,8 @@ public static class ScanEngine
                 MetadataLocation = hit.MetadataLocation,
                 CapabilityComparison = Compare(rules, report.GameId, hit.Rule.Id, declaredKnown, declared),
                 Severity = hit.Rule.Severity,
+                Tags = hit.Rule.Tags.Count == 0 ? null : hit.Rule.Tags.ToList(),
+                Source = hit.Rule.Source is null ? null : hit.Rule.Source.Name + ": " + hit.Rule.Source.Rule,
                 GameVerdict = hit.Rule.GameVerdicts.GetValueOrDefault(report.GameId),
             };
         })

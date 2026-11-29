@@ -86,4 +86,27 @@ public class IlWalkerTests
 
         Assert.False(IlWalker.TryCollectMethodReferences(il, new List<IlWalker.MethodReference>()));
     }
+
+    [Fact]
+    public void DecodeKeepsOperandsAndBranchTargetsForStackAnalysis()
+    {
+        // ldc.i4.s -2; brtrue.s +1; nop; ret
+        byte[] il = [0x1F, 0xFE, 0x2D, 0x01, 0x00, 0x2A];
+        var instructions = new List<IlWalker.Instruction>();
+        var targets = new HashSet<int>();
+
+        Assert.True(IlWalker.TryDecode(il, instructions, targets));
+
+        Assert.Equal(4, instructions.Count);
+        Assert.Equal(-2, instructions[0].Operand);
+        Assert.Equal(5, instructions[1].Target);
+        Assert.Contains(5, targets);
+    }
+
+    [Fact]
+    public void DecodeRejectsAnUnknownOpcodeAndAnOversizedSwitch()
+    {
+        Assert.False(IlWalker.TryDecode([0x24, 0x2A], [], []));
+        Assert.False(IlWalker.TryDecode([0x45, 0xFF, 0xFF, 0xFF, 0x7F, 0x2A], [], []));
+    }
 }

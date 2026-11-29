@@ -46,11 +46,28 @@ public sealed class RuleMatch
     public ArgumentCondition? Argument { get; init; }
     /// <summary>Substrings (case-insensitive) a P/Invoke module name may contain.</summary>
     public IReadOnlyList<string>? ModuleContains { get; init; }
+    /// <summary>
+    /// P/Invoke entry-point names (case-insensitive). A trailing A or W (the ANSI and wide variants) is ignored, so
+    /// "SetWindowsHookEx" matches SetWindowsHookExA and SetWindowsHookExW. Combined with a module filter, both must hold.
+    /// </summary>
+    public IReadOnlyList<string>? Entries { get; init; }
     public IReadOnlyList<string>? Assemblies { get; init; }
     /// <summary>Overload parameter lists, each a list of normalized type names. One must equal the call's list.</summary>
     public IReadOnlyList<IReadOnlyList<string>>? Parameters { get; init; }
     /// <summary>P/Invoke module names (case-insensitive).</summary>
     public IReadOnlyList<string>? Modules { get; init; }
+}
+
+/// <summary>Where a rule came from when it was inherited from an outside rule library.</summary>
+public sealed class RuleSource
+{
+    public required string Name { get; init; }
+    public required string License { get; init; }
+    public string? Url { get; init; }
+    /// <summary>Revision of the library the rule was read at (a commit id).</summary>
+    public string? Revision { get; init; }
+    /// <summary>The rule's own name in the library.</summary>
+    public string? Rule { get; init; }
 }
 
 public sealed class Rule
@@ -70,6 +87,10 @@ public sealed class Rule
     public string? Detector { get; init; }
     /// <summary>Lower-cased substrings, for string rules.</summary>
     public IReadOnlyList<string> Patterns { get; init; } = Array.Empty<string>();
+    /// <summary>Standard technique identifiers, "attack:T1027" (MITRE ATT&amp;CK) or "mbc:C0027.001" (Malware Behavior Catalog).</summary>
+    public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
+    /// <summary>Set for rules inherited from an outside library; null for rules written here.</summary>
+    public RuleSource? Source { get; init; }
 }
 
 /// <summary>
@@ -81,7 +102,8 @@ public sealed class RulePack
     public static readonly IReadOnlySet<string> KnownCategories = new HashSet<string>(StringComparer.Ordinal)
     {
         "files", "network", "process", "dynamic-code", "native", "reflection-external", "steam",
-        "steam-auth", "threads", "obfuscation", "payload", "credential-access",
+        "steam-auth", "threads", "obfuscation", "payload", "credential-access", "crypto", "anti-analysis",
+        "persistence", "exfiltration", "injection", "input-capture", "recon",
     };
 
     public static readonly IReadOnlySet<string> KnownSeverities = new HashSet<string>(StringComparer.Ordinal)
@@ -99,8 +121,10 @@ public sealed class RulePack
     {
         "undecodable-method", "opaque-resource", "payload-resource", "opaque-field-data", "opaque-string",
         "obfuscated-names", "obfuscator-marker", "bundled-framework", "calli", "pointer-signature",
-        "computed-reflection",
+        "computed-reflection", "crypto-constants",
     };
+
+    private static readonly Regex TagPattern = new(@"^(attack|mbc):[A-Za-z0-9.]+$", RegexOptions.CultureInvariant);
 
     private static readonly Regex IdPattern = new(@"^SD-[A-Z]+-\d{3}$", RegexOptions.CultureInvariant);
 
@@ -184,6 +208,20 @@ public sealed class RulePack
             if (kind != RuleKind.String && patterns.Count > 0)
                 throw new RulePackException($"rule {raw.Id} has patterns but is not a string rule");
 
+            var tags = raw.Tags ?? new List<string>();
+            foreach (var tag in tags)
+            {
+                if (!TagPattern.IsMatch(tag)) throw new RulePackException($"rule {raw.Id} has a malformed tag {tag}");
+            }
+
+            RuleSource? source = null;
+            if (raw.Source is not null)
+            {
+                if (string.IsNullOrWhiteSpace(raw.Source.Name) || string.IsNullOrWhiteSpace(raw.Source.License))
+                    throw new RulePackException($"rule {raw.Id} has a source without a name or license");
+                source = new RuleSource { Name = raw.Source.Name, License = raw.Source.License, Url = raw.Source.Url, Revision = raw.Source.Revision, Rule = raw.Source.Rule };
+            }
+
             rules.Add(new Rule
             {
                 Id = raw.Id,
@@ -196,6 +234,8 @@ public sealed class RulePack
                 GameVerdicts = verdicts,
                 Detector = raw.Detector,
                 Patterns = patterns,
+                Tags = tags,
+                Source = source,
             });
         }
 
@@ -244,8 +284,8 @@ public sealed class RulePack
             throw new RulePackException($"rule {ruleId} has a match without a type or typePrefixes");
         if (kind == RuleKind.PInvoke && !string.IsNullOrWhiteSpace(m.Type))
             throw new RulePackException($"pinvoke rule {ruleId} must not name a type");
-        if (kind == RuleKind.Call && (m.Modules is { Count: > 0 } || m.ModuleContains is { Count: > 0 }))
-            throw new RulePackException($"call rule {ruleId} must not name modules");
+        if (kind == RuleKind.Call && (m.Modules is { Count: > 0 } || m.ModuleContains is { Count: > 0 } || m.Entries is { Count: > 0 }))
+            throw new RulePackException($"call rule {ruleId} must not name modules or entries");
         if (kind == RuleKind.PInvoke && (m.TypePrefixes is { Count: > 0 } || m.Argument is not null))
             throw new RulePackException($"pinvoke rule {ruleId} must not use call-only match fields");
 
@@ -275,6 +315,7 @@ public sealed class RulePack
             Parameters = m.Parameters?.Select(p => (IReadOnlyList<string>)p.Select(NormalizeTypeName).ToList()).ToList(),
             Modules = m.Modules,
             ModuleContains = m.ModuleContains?.Select(x => x.ToLowerInvariant()).ToList(),
+            Entries = m.Entries?.Select(x => x.ToLowerInvariant()).ToList(),
         };
     }
 
@@ -305,6 +346,17 @@ public sealed class RulePack
         public Dictionary<string, string>? GameVerdicts { get; set; }
         public string? Detector { get; set; }
         public List<string>? Patterns { get; set; }
+        public List<string>? Tags { get; set; }
+        public SourceFile? Source { get; set; }
+    }
+
+    private sealed class SourceFile
+    {
+        public string? Name { get; set; }
+        public string? License { get; set; }
+        public string? Url { get; set; }
+        public string? Revision { get; set; }
+        public string? Rule { get; set; }
     }
 
     private sealed class ArgumentFile
@@ -329,6 +381,7 @@ public sealed class RulePack
         public string? FirstParameter { get; set; }
         public ArgumentFile? Argument { get; set; }
         public List<string>? ModuleContains { get; set; }
+        public List<string>? Entries { get; set; }
     }
 }
 

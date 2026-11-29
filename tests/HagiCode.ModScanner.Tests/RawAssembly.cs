@@ -111,7 +111,7 @@ internal sealed class RawAssembly
             Type("System.Runtime", "System", "ValueType"),
             MetadataTokens.FieldDefinitionHandle(nextField),
             MetadataTokens.MethodDefinitionHandle(nextMethod));
-        md.AddTypeLayout(handle, 1, size);
+        md.AddTypeLayout(handle, 1, (uint)size);
         return handle;
     }
 

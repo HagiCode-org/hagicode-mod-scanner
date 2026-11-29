@@ -304,7 +304,10 @@ public class ExecutionAndSteamRuleTests
         var current = ScanEngine.Run(request, Fixtures.LoadRules(), "0.1.0");
 
         string Key(FindingResult f) => $"{f.RuleId}|{f.Method.Token}|{f.IlOffset}|{f.MatchedTarget}";
-        Assert.Equal(legacy.Findings.Select(Key).OrderBy(k => k), current.Findings.Select(Key).OrderBy(k => k));
+        var currentKeys = current.Findings.Select(Key).ToHashSet();
+        Assert.Subset(currentKeys, legacy.Findings.Select(Key).ToHashSet());
+        // The only addition is the string rule that notices the "cmd.exe" literal the fixture launches.
+        Assert.All(current.Findings.Where(f => !legacy.Findings.Select(Key).Contains(Key(f))), f => Assert.Equal("SD-PROCESS-005", f.RuleId));
         Assert.All(legacy.Findings, f => Assert.Null(f.Severity));
         Assert.All(current.Findings, f => Assert.NotNull(f.Severity));
     }

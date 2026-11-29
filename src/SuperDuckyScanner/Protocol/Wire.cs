@@ -177,6 +177,10 @@ public sealed class FindingResult
     /// (allowed today, announced for removal). Absent when the pack records no verdict for the report's game.
     /// </summary>
     [JsonPropertyName("gameVerdict")] public string? GameVerdict { get; set; }
+    /// <summary>Technique identifiers the rule is filed under, such as attack:T1027 or mbc:C0027.001. Absent when the rule has none.</summary>
+    [JsonPropertyName("tags")] public List<string>? Tags { get; set; }
+    /// <summary>The outside rule library and rule this finding was inherited from, such as "capa-rules: send keystrokes". Absent for rules written here.</summary>
+    [JsonPropertyName("source")] public string? Source { get; set; }
 }
 
 public sealed class Diagnostic

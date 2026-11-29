@@ -20,6 +20,8 @@ internal sealed class Detectors
     internal const double OpaqueEntropyBits = 7.5;
     internal const int OpaqueMinBytes = 512;
     internal const int OpaqueStringChars = 1024;
+    /// <summary>The smallest constant table worth looking at: the shortest known one (an SHA-256 round table) is 256 bytes, so this is generous.</summary>
+    private const int CryptoTableMinBytes = 64;
     private const int OpaqueMaxAnalyzedBytes = 8 * 1024 * 1024;
 
     private static readonly string[] ObfuscatorMarkerTypes =
@@ -84,7 +86,7 @@ internal sealed class Detectors
     public void AssemblyLevel(PEReader pe, List<RawHit> hits)
     {
         if (Has("opaque-resource") || Has("payload-resource")) ManifestResources(pe, hits);
-        if (Has("opaque-field-data") || Has("payload-resource")) FieldData(pe, hits);
+        if (Has("opaque-field-data") || Has("payload-resource") || Has("crypto-constants")) FieldData(pe, hits);
         if (Has("obfuscated-names")) ObfuscatedNames(hits);
         if (Has("obfuscator-marker")) ObfuscatorMarkers(hits);
         if (Has("bundled-framework")) BundledFramework(hits);
@@ -112,7 +114,7 @@ internal sealed class Detectors
             var rva = field.GetRelativeVirtualAddress();
             if (rva == 0) continue;
             var size = FieldDataSize(field);
-            if (size < OpaqueMinBytes) continue;
+            if (size < (Has("crypto-constants") ? CryptoTableMinBytes : OpaqueMinBytes)) continue;
 
             byte[]? data;
             try
@@ -128,6 +130,13 @@ internal sealed class Detectors
 
             var declaring = MetadataNames.TypeName(reader, field.GetDeclaringType());
             var name = declaring + "." + SafeString(field.Name);
+            if (Has("crypto-constants"))
+            {
+                foreach (var algorithm in CryptoTables.Find(data))
+                    Emit("crypto-constants", hits, algorithm + " constants in field-data:" + name + " (" + data.Length + " bytes)", "FieldDefinition:" + TokenHex(handle));
+            }
+
+            if (size < OpaqueMinBytes) continue;
             BlobFindings("field-data:" + name, "FieldDefinition:" + TokenHex(handle), data, "opaque-field-data", hits);
         }
     }
@@ -529,7 +538,6 @@ internal sealed class Detectors
 
     private void ClassifyReceiver(BodyAnalysis body, int producer, string label, string? member, MethodInfoRef method, List<RawHit> hits)
     {
-        var offset = body.Instructions[Math.Max(0, Math.Min(body.Instructions.Count - 1, producer < 0 ? body.Instructions.Count - 1 : producer))].Offset;
         var index = producer;
         producer = body.ResolveThroughLocals(producer);
         if (producer < 0)
@@ -549,14 +557,12 @@ internal sealed class Detectors
         if (ins.Code is 0x28 or 0x6F && CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(ins.Operand)) is { } source)
         {
             string? literal = null;
-            var shape = body.CallShape(ins.Operand);
             if (source.TypeName == "System.Type" && source.MethodName == "GetType" && source.Parameters.Count > 0 && source.Parameters[0] == "System.String" && !source.HasThis)
                 literal = LiteralAt(body, body.FindProducer(producer, 0, source.Parameters.Count));
             else if (source.TypeName == "System.Reflection.Assembly" && source.MethodName == "GetType" && source.HasThis && source.Parameters.Count > 0 && source.Parameters[0] == "System.String")
                 literal = LiteralAt(body, body.FindProducer(producer, 1, source.Parameters.Count + 1));
             else if (source.TypeName == "HarmonyLib.AccessTools" && source.MethodName == "TypeByName" && source.Parameters.Count == 1)
                 literal = LiteralAt(body, body.FindProducer(producer, 0, 1));
-            _ = shape;
             if (literal is not null)
             {
                 ClassifyLiteralTypeName(literal, label, member, method, hits, ins.Offset);
@@ -564,7 +570,6 @@ internal sealed class Detectors
             }
         }
 
-        _ = offset;
         ReportAt("computed-reflection", hits, label + " on a computed type", method, callOffset: CallOffsetNear(body, producer));
     }
 
@@ -659,7 +664,6 @@ internal sealed class Detectors
     {
         if (AllowedExternalPrefixes.Any(p => typeName.StartsWith(p, StringComparison.Ordinal))) return;
         var target = label + " on " + typeName + (member is null ? "" : "." + member);
-        var seen = false;
         foreach (var rule in callRules)
         {
             var asCall = new CallTarget("<reflection>", RulePack.NormalizeTypeName(typeName), member ?? "", Array.Empty<string>(), false);
@@ -675,7 +679,6 @@ internal sealed class Detectors
                 continue;
             }
 
-            seen = true;
             hits.Add(new RawHit
             {
                 Rule = rule,
@@ -688,7 +691,6 @@ internal sealed class Detectors
             });
         }
 
-        _ = seen;
         if (byDetector.TryGetValue("computed-reflection", out var rules))
         {
             foreach (var rule in rules)

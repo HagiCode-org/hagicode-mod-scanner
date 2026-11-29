@@ -136,7 +136,7 @@ internal static class AssemblyInspector
                 var entry = reader.GetString(import.Name);
                 foreach (var rule in pinvokeRules)
                 {
-                    if (!PInvokeMatches(rule, moduleName)) continue;
+                    if (!PInvokeMatches(rule, moduleName, entry)) continue;
                     hits.Add(new RawHit
                     {
                         Rule = rule,
@@ -265,17 +265,27 @@ internal static class AssemblyInspector
         }).ToList();
     }
 
-    private static bool PInvokeMatches(Rule rule, string moduleName)
+    private static bool PInvokeMatches(Rule rule, string moduleName, string entry)
     {
         if (rule.Matches.Count == 0) return true;
         return rule.Matches.Any(m =>
         {
             var hasModules = m.Modules is { Count: > 0 };
             var hasContains = m.ModuleContains is { Count: > 0 };
-            if (!hasModules && !hasContains) return true;
-            return (hasModules && m.Modules!.Contains(moduleName, StringComparer.OrdinalIgnoreCase))
+            var moduleOk = (!hasModules && !hasContains)
+                || (hasModules && m.Modules!.Contains(moduleName, StringComparer.OrdinalIgnoreCase))
                 || (hasContains && m.ModuleContains!.Any(c => moduleName.Contains(c, StringComparison.OrdinalIgnoreCase)));
+            if (!moduleOk) return false;
+            return m.Entries is not { Count: > 0 } || EntryMatches(m.Entries, entry);
         });
+    }
+
+    /// <summary>Entry names compare case-insensitively and ignore a trailing A or W (the ANSI and wide variants).</summary>
+    private static bool EntryMatches(IReadOnlyList<string> entries, string entry)
+    {
+        var lower = entry.ToLowerInvariant();
+        if (entries.Contains(lower, StringComparer.Ordinal)) return true;
+        return lower.Length > 3 && lower[^1] is 'a' or 'w' && entries.Contains(lower[..^1], StringComparer.Ordinal);
     }
 
     internal static string TokenHex(EntityHandle handle) =>

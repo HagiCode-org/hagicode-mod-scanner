@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.1.0",
+  "ruleSetVersion": "1.2.0",
   "rules": [
     {
       "id": "SD-PROCESS-001",
@@ -33,11 +33,7 @@
       "kind": "call",
       "severity": "notice",
       "match": [
-        {
-          "type": "UnityEngine.Application",
-          "methods": [ "OpenURL" ],
-          "argument": { "mode": "literalPrefix", "prefixes": [ "https://", "http://" ] }
-        }
+        { "type": "UnityEngine.Application", "methods": [ "OpenURL" ], "argument": { "mode": "literalPrefix", "prefixes": [ "https://", "http://" ] } }
       ]
     },
     {
@@ -48,11 +44,7 @@
       "severity": "critical",
       "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
-        {
-          "type": "UnityEngine.Application",
-          "methods": [ "OpenURL" ],
-          "argument": { "mode": "otherwise", "prefixes": [ "https://", "http://" ] }
-        }
+        { "type": "UnityEngine.Application", "methods": [ "OpenURL" ], "argument": { "mode": "otherwise", "prefixes": [ "https://", "http://" ] } }
       ]
     },
     {
@@ -62,10 +54,7 @@
       "kind": "call",
       "severity": "warning",
       "match": [
-        {
-          "type": "System.IO.File",
-          "methods": [ "AppendAllLines", "AppendAllText", "Copy", "Create", "Delete", "Move", "OpenWrite", "Replace", "WriteAllBytes", "WriteAllLines", "WriteAllText" ]
-        },
+        { "type": "System.IO.File", "methods": [ "AppendAllLines", "AppendAllText", "Copy", "Create", "Delete", "Move", "OpenWrite", "Replace", "WriteAllBytes", "WriteAllLines", "WriteAllText" ] },
         { "type": "System.IO.Directory", "methods": [ "CreateDirectory", "Delete", "Move" ] }
       ]
     },
@@ -100,10 +89,7 @@
         { "type": "System.IO.StreamWriter", "methods": [ ".ctor" ], "firstParameter": "System.String" },
         { "type": "System.IO.StreamReader", "methods": [ ".ctor" ], "firstParameter": "System.String" },
         { "type": "UnityEngine.AssetBundle", "methods": [ "LoadFromFile", "LoadFromFileAsync", "RecompressAssetBundleAsync" ] },
-        {
-          "type": "ES3",
-          "methods": [ "SaveRaw", "AppendRaw", "LoadRawBytes", "LoadRawString", "SaveImage", "LoadImage", "LoadAudio", "CopyFile", "CopyDirectory", "RenameFile", "RenameDirectory", "DeleteFile", "DeleteDirectory", "FileExists", "DirectoryExists", "GetFiles", "GetDirectories", "CreateBackup", "RestoreBackup", "GetTimestamp", "StoreCachedFile", "CacheFile", "Init" ]
-        },
+        { "type": "ES3", "methods": [ "SaveRaw", "AppendRaw", "LoadRawBytes", "LoadRawString", "SaveImage", "LoadImage", "LoadAudio", "CopyFile", "CopyDirectory", "RenameFile", "RenameDirectory", "DeleteFile", "DeleteDirectory", "FileExists", "DirectoryExists", "GetFiles", "GetDirectories", "CreateBackup", "RestoreBackup", "GetTimestamp", "StoreCachedFile", "CacheFile", "Init" ] },
         { "type": "ES3Settings", "methods": [ ".ctor" ], "firstParameter": "System.String" },
         { "type": "System.Xml.Linq.XDocument", "methods": [ "Load", "Save", "Create" ], "firstParameter": "System.String" },
         { "type": "System.Xml.Linq.XElement", "methods": [ "Load", "Save", "Create" ], "firstParameter": "System.String" },
@@ -134,11 +120,7 @@
       "severity": "warning",
       "suppressedBy": [ "SD-NET-001" ],
       "match": [
-        {
-          "typePrefixes": [ "System.Net.", "UnityEngine.Networking.UnityWebRequest", "Steamworks.SteamHTTP", "Steamworks.SteamNetworking", "Steamworks.SteamNetworkingSockets", "Steamworks.SteamNetworkingMessages" ],
-          "excludeTypes": [ "System.Net.WebUtility", "System.Net.IPAddress", "System.Net.IPEndPoint" ],
-          "excludeTypePrefixes": [ "System.Net.Mime." ]
-        },
+        { "typePrefixes": [ "System.Net.", "UnityEngine.Networking.UnityWebRequest", "Steamworks.SteamHTTP", "Steamworks.SteamNetworking", "Steamworks.SteamNetworkingSockets", "Steamworks.SteamNetworkingMessages" ], "excludeTypes": [ "System.Net.WebUtility", "System.Net.IPAddress", "System.Net.IPEndPoint" ], "excludeTypePrefixes": [ "System.Net.Mime." ] },
         { "type": "UnityEngine.WWW" },
         { "type": "UnityEngine.Ping" }
       ]
@@ -152,10 +134,7 @@
       "gameVerdicts": { "probably-stolen": "retiring" },
       "match": [
         { "type": "System.Reflection.Assembly", "methods": [ "Load", "LoadFile", "LoadFrom", "LoadWithPartialName", "UnsafeLoadFrom" ] },
-        {
-          "type": "System.Runtime.Loader.AssemblyLoadContext",
-          "methods": [ "Load", "LoadFromAssemblyName", "LoadFromAssemblyPath", "LoadFromStream", "LoadUnmanagedDll" ]
-        }
+        { "type": "System.Runtime.Loader.AssemblyLoadContext", "methods": [ "Load", "LoadFromAssemblyName", "LoadFromAssemblyPath", "LoadFromStream", "LoadUnmanagedDll" ] }
       ]
     },
     {
@@ -167,15 +146,9 @@
       "gameVerdicts": { "probably-stolen": "retiring" },
       "suppressedBy": [ "SD-DYNLOAD-001" ],
       "match": [
-        {
-          "typePrefixes": [ "System.Reflection.Emit.", "System.Runtime.Loader.", "System.CodeDom.", "Microsoft.CSharp.CSharpCodeProvider", "System.Runtime.Serialization.Formatters.", "System.Runtime.Serialization.NetDataContractSerializer" ],
-          "excludeTypes": [ "System.Reflection.Emit.OpCode", "System.Reflection.Emit.OpCodes", "System.Reflection.Emit.ILGenerator", "System.Reflection.Emit.Label", "System.Reflection.Emit.LocalBuilder", "System.Reflection.Emit.FlowControl", "System.Reflection.Emit.OperandType", "System.Reflection.Emit.OpCodeType", "System.Reflection.Emit.StackBehaviour", "System.Reflection.Emit.PackingSize" ]
-        },
+        { "typePrefixes": [ "System.Reflection.Emit.", "System.Runtime.Loader.", "System.CodeDom.", "Microsoft.CSharp.CSharpCodeProvider", "System.Runtime.Serialization.Formatters.", "System.Runtime.Serialization.NetDataContractSerializer" ], "excludeTypes": [ "System.Reflection.Emit.OpCode", "System.Reflection.Emit.OpCodes", "System.Reflection.Emit.ILGenerator", "System.Reflection.Emit.Label", "System.Reflection.Emit.LocalBuilder", "System.Reflection.Emit.FlowControl", "System.Reflection.Emit.OperandType", "System.Reflection.Emit.OpCodeType", "System.Reflection.Emit.StackBehaviour", "System.Reflection.Emit.PackingSize" ] },
         { "type": "System.Reflection.Assembly", "methods": [ "ReflectionOnlyLoad", "ReflectionOnlyLoadFrom", "LoadModule" ] },
-        {
-          "type": "System.AppDomain",
-          "methods": [ "Load", "DefineDynamicAssembly", "ExecuteAssembly", "ExecuteAssemblyByName", "CreateInstanceFrom", "CreateInstanceFromAndUnwrap", "CreateInstance", "CreateInstanceAndUnwrap" ]
-        },
+        { "type": "System.AppDomain", "methods": [ "Load", "DefineDynamicAssembly", "ExecuteAssembly", "ExecuteAssemblyByName", "CreateInstanceFrom", "CreateInstanceFromAndUnwrap", "CreateInstance", "CreateInstanceAndUnwrap" ] },
         { "type": "System.Activator", "methods": [ "CreateInstance" ], "firstParameter": "System.String" },
         { "type": "System.Activator", "methods": [ "CreateInstanceFrom", "CreateComInstanceFrom" ] },
         { "type": "System.Linq.Expressions.LambdaExpression", "methods": [ "Compile" ] },
@@ -264,10 +237,7 @@
       "gameVerdicts": { "probably-stolen": "retiring" },
       "match": [
         { "type": "System.Threading.Thread", "methods": [ ".ctor", "Start" ] },
-        {
-          "type": "System.Threading.ThreadPool",
-          "methods": [ "QueueUserWorkItem", "UnsafeQueueUserWorkItem", "RegisterWaitForSingleObject", "UnsafeRegisterWaitForSingleObject", "UnsafeQueueNativeOverlapped" ]
-        },
+        { "type": "System.Threading.ThreadPool", "methods": [ "QueueUserWorkItem", "UnsafeQueueUserWorkItem", "RegisterWaitForSingleObject", "UnsafeRegisterWaitForSingleObject", "UnsafeQueueNativeOverlapped" ] },
         { "type": "System.Threading.Tasks.Parallel" },
         { "type": "System.Threading.Timer" },
         { "type": "System.Timers.Timer" },
@@ -294,14 +264,8 @@
       "severity": "critical",
       "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
-        {
-          "type": "Steamworks.SteamUser",
-          "methods": [ "GetAuthSessionTicket", "GetAuthTicketForWebApi", "RequestEncryptedAppTicket", "GetEncryptedAppTicket", "BeginAuthSession", "InitiateGameConnection", "InitiateGameConnection_DEPRECATED", "RequestStoreAuthURL", "StartVoiceRecording", "GetVoice", "GetAvailableVoice" ]
-        },
-        {
-          "type": "Steamworks.SteamFriends",
-          "methods": [ "ReplyToFriendMessage", "SendClanChatMessage", "InviteUserToGame", "ActivateGameOverlayInviteDialog", "ActivateGameOverlayInviteDialogConnectString" ]
-        },
+        { "type": "Steamworks.SteamUser", "methods": [ "GetAuthSessionTicket", "GetAuthTicketForWebApi", "RequestEncryptedAppTicket", "GetEncryptedAppTicket", "BeginAuthSession", "InitiateGameConnection", "InitiateGameConnection_DEPRECATED", "RequestStoreAuthURL", "StartVoiceRecording", "GetVoice", "GetAvailableVoice" ] },
+        { "type": "Steamworks.SteamFriends", "methods": [ "ReplyToFriendMessage", "SendClanChatMessage", "InviteUserToGame", "ActivateGameOverlayInviteDialog", "ActivateGameOverlayInviteDialogConnectString" ] },
         { "type": "Steamworks.SteamMatchmaking", "methods": [ "SendLobbyChatMsg", "InviteUserToLobby" ] },
         { "type": "Steamworks.SteamAPI", "excludeMethods": [ "IsSteamRunning" ] },
         { "type": "Steamworks.SteamClient" },
@@ -321,16 +285,8 @@
       "severity": "critical",
       "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
-        {
-          "typePrefixes": [ "Steamworks.SteamUGC", "Steamworks.SteamGameServerUGC" ],
-          "methods": [ "CreateItem", "StartItemUpdate", "SubmitItemUpdate", "DeleteItem", "SubscribeItem", "AddItemKeyValueTag", "RemoveItemKeyValueTags", "RemoveAllItemKeyValueTags", "AddItemPreviewFile", "AddItemPreviewVideo", "UpdateItemPreviewFile", "UpdateItemPreviewVideo", "RemoveItemPreview", "AddContentDescriptor", "RemoveContentDescriptor", "SetAllowLegacyUpload", "SetUserItemVote", "AddItemToFavorites", "RemoveItemFromFavorites", "AddDependency", "RemoveDependency", "AddAppDependency", "RemoveAppDependency", "StartPlaytimeTracking", "StopPlaytimeTracking", "StopPlaytimeTrackingForAllItems", "BInitWorkshopForGameServer", "SuspendDownloads", "SetSubscriptionsLoadOrder", "DownloadItem", "UnsubscribeItem" ],
-          "methodPrefixes": [ "SetItem" ]
-        },
-        {
-          "type": "Steamworks.SteamRemoteStorage",
-          "methods": [ "FileShare", "FileDelete", "FileForget", "SetSyncPlatforms", "BeginFileWriteBatch", "EndFileWriteBatch", "PublishWorkshopFile", "PublishVideo", "CreatePublishedFileUpdateRequest", "CommitPublishedFileUpdate", "SubscribePublishedFile", "UnsubscribePublishedFile", "DeletePublishedFile", "SetUserPublishedFileAction", "UpdateUserPublishedItemVote", "UGCDownload", "UGCDownloadToLocation" ],
-          "methodPrefixes": [ "FileWrite", "UpdatePublishedFile" ]
-        }
+        { "typePrefixes": [ "Steamworks.SteamUGC", "Steamworks.SteamGameServerUGC" ], "methods": [ "CreateItem", "StartItemUpdate", "SubmitItemUpdate", "DeleteItem", "SubscribeItem", "AddItemKeyValueTag", "RemoveItemKeyValueTags", "RemoveAllItemKeyValueTags", "AddItemPreviewFile", "AddItemPreviewVideo", "UpdateItemPreviewFile", "UpdateItemPreviewVideo", "RemoveItemPreview", "AddContentDescriptor", "RemoveContentDescriptor", "SetAllowLegacyUpload", "SetUserItemVote", "AddItemToFavorites", "RemoveItemFromFavorites", "AddDependency", "RemoveDependency", "AddAppDependency", "RemoveAppDependency", "StartPlaytimeTracking", "StopPlaytimeTracking", "StopPlaytimeTrackingForAllItems", "BInitWorkshopForGameServer", "SuspendDownloads", "SetSubscriptionsLoadOrder", "DownloadItem", "UnsubscribeItem" ], "methodPrefixes": [ "SetItem" ] },
+        { "type": "Steamworks.SteamRemoteStorage", "methods": [ "FileShare", "FileDelete", "FileForget", "SetSyncPlatforms", "BeginFileWriteBatch", "EndFileWriteBatch", "PublishWorkshopFile", "PublishVideo", "CreatePublishedFileUpdateRequest", "CommitPublishedFileUpdate", "SubscribePublishedFile", "UnsubscribePublishedFile", "DeletePublishedFile", "SetUserPublishedFileAction", "UpdateUserPublishedItemVote", "UGCDownload", "UGCDownloadToLocation" ], "methodPrefixes": [ "FileWrite", "UpdatePublishedFile" ] }
       ]
     },
     {
@@ -440,6 +396,457 @@
       "kind": "heuristic",
       "severity": "warning",
       "detector": "obfuscator-marker"
+    },
+    {
+      "id": "SD-CRYPTO-001",
+      "category": "crypto",
+      "explanationKey": "scan.rule.crypto.symmetric",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "mbc:C0027", "attack:T1027" ],
+      "match": [
+        { "type": "System.Security.Cryptography.Aes", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.AesManaged", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.AesCryptoServiceProvider", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.AesCng", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.AesGcm", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.AesCcm", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.Rijndael", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.RijndaelManaged", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.DES", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.DESCryptoServiceProvider", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.TripleDES", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.TripleDESCryptoServiceProvider", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.TripleDESCng", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.RC2", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.RC2CryptoServiceProvider", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.ChaCha20Poly1305", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.SymmetricAlgorithm", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] },
+        { "type": "System.Security.Cryptography.CryptoStream", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt" ] }
+      ]
+    },
+    {
+      "id": "SD-CRYPTO-002",
+      "category": "crypto",
+      "explanationKey": "scan.rule.crypto.asymmetric",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "mbc:C0027", "attack:T1027" ],
+      "match": [
+        { "type": "System.Security.Cryptography.RSA", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.RSACryptoServiceProvider", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.RSACng", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.RSAOpenSsl", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.DSA", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.DSACryptoServiceProvider", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.DSACng", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.ECDsa", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.ECDsaCng", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.ECDsaOpenSsl", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.ECDiffieHellman", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.ECDiffieHellmanCng", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] },
+        { "type": "System.Security.Cryptography.ECDiffieHellmanOpenSsl", "methods": [ ".ctor" ], "methodPrefixes": [ "Create", "Encrypt", "Decrypt", "Sign", "Verify", "Import", "DeriveKey" ] }
+      ]
+    },
+    {
+      "id": "SD-CRYPTO-003",
+      "category": "crypto",
+      "explanationKey": "scan.rule.crypto.dpapi",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1555" ],
+      "match": [
+        { "type": "System.Security.Cryptography.ProtectedData", "methods": [ "Protect", "Unprotect" ] },
+        { "type": "System.Security.Cryptography.ProtectedMemory", "methods": [ "Protect", "Unprotect" ] }
+      ]
+    },
+    {
+      "id": "SD-CRYPTO-004",
+      "category": "crypto",
+      "explanationKey": "scan.rule.crypto.library",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "mbc:C0027" ],
+      "match": [
+        { "typePrefixes": [ "Org.BouncyCastle.", "Sodium.", "NSec.Cryptography.", "Mono.Security.Cryptography." ] }
+      ]
+    },
+    {
+      "id": "SD-CRYPTO-005",
+      "category": "crypto",
+      "explanationKey": "scan.rule.crypto.native",
+      "kind": "pinvoke",
+      "severity": "notice",
+      "tags": [ "mbc:C0027" ],
+      "match": [
+        { "moduleContains": [ "bcrypt", "ncrypt", "crypt32", "libcrypto", "libsodium", "libssl" ] },
+        { "moduleContains": [ "advapi32" ], "entries": [ "CryptAcquireContext", "CryptEncrypt", "CryptDecrypt", "CryptGenKey", "CryptImportKey", "CryptDeriveKey" ] }
+      ]
+    },
+    {
+      "id": "SD-CRYPTO-006",
+      "category": "crypto",
+      "explanationKey": "scan.rule.crypto.constants",
+      "kind": "heuristic",
+      "severity": "notice",
+      "tags": [ "mbc:C0027" ],
+      "detector": "crypto-constants"
+    },
+    {
+      "id": "SD-ANTI-001",
+      "category": "anti-analysis",
+      "explanationKey": "scan.rule.anti.debuggerCheck",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1622" ],
+      "match": [
+        { "type": "System.Diagnostics.Debugger", "methods": [ "get_IsAttached", "IsLogging" ] }
+      ]
+    },
+    {
+      "id": "SD-ANTI-002",
+      "category": "anti-analysis",
+      "explanationKey": "scan.rule.anti.debuggerCheckNative",
+      "kind": "pinvoke",
+      "severity": "warning",
+      "tags": [ "attack:T1622" ],
+      "match": [
+        { "entries": [ "IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess", "NtSetInformationThread", "OutputDebugString", "DebugActiveProcess" ] }
+      ]
+    },
+    {
+      "id": "SD-ANTI-003",
+      "category": "anti-analysis",
+      "explanationKey": "scan.rule.anti.environmentProbe",
+      "kind": "string",
+      "severity": "warning",
+      "tags": [ "attack:T1497.001" ],
+      "patterns": [ "vboxservice", "vboxhook", "vboxmouse", "vmtoolsd", "vmwaretray", "vmwareuser", "sbiedll", "qemu-ga", "wireshark", "procmon", "processhacker", "x64dbg", "ollydbg", "dnspy", "de4dot", "fiddler" ]
+    },
+    {
+      "id": "SD-PERSIST-001",
+      "category": "persistence",
+      "explanationKey": "scan.rule.persistence",
+      "kind": "string",
+      "severity": "critical",
+      "tags": [ "attack:T1547.001", "attack:T1053" ],
+      "patterns": [ "currentversion\\run", "currentversion/run", "\\start menu\\programs\\startup", "winlogon\\shell", "winlogon\\userinit", "image file execution options", "schtasks", "\\taskcache\\", ".config/autostart", "/etc/cron", "crontab", "launchagents" ]
+    },
+    {
+      "id": "SD-EXFIL-001",
+      "category": "exfiltration",
+      "explanationKey": "scan.rule.exfiltration",
+      "kind": "string",
+      "severity": "critical",
+      "tags": [ "attack:T1567" ],
+      "patterns": [ "discord.com/api/webhooks", "discordapp.com/api/webhooks", "api.telegram.org/bot", "pastebin.com/api", "paste.ee", "hastebin.com", "transfer.sh", "anonfiles", "gofile.io", "file.io/", "catbox.moe", "0x0.st", "webhook.site", "pipedream.net", "requestbin", "ngrok.io", "ngrok-free.app", "trycloudflare.com" ]
+    },
+    {
+      "id": "SD-RECON-001",
+      "category": "recon",
+      "explanationKey": "scan.rule.recon.system",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "attack:T1082", "attack:T1033" ],
+      "match": [
+        { "type": "System.Management.ManagementObjectSearcher", "methods": [ ".ctor", "Get" ] },
+        { "type": "UnityEngine.SystemInfo", "methods": [ "get_deviceUniqueIdentifier" ] },
+        { "type": "System.Environment", "methods": [ "get_UserName", "get_MachineName", "get_UserDomainName" ] },
+        { "type": "System.Net.NetworkInformation.NetworkInterface", "methods": [ "GetAllNetworkInterfaces", "GetPhysicalAddress" ] }
+      ]
+    },
+    {
+      "id": "SD-RECON-002",
+      "category": "recon",
+      "explanationKey": "scan.rule.recon.publicIp",
+      "kind": "string",
+      "severity": "warning",
+      "tags": [ "attack:T1016" ],
+      "patterns": [ "api.ipify.org", "ipinfo.io", "ip-api.com", "ifconfig.me", "icanhazip.com", "checkip.amazonaws.com", "ipapi.co", "myexternalip.com", "wtfismyip" ]
+    },
+    {
+      "id": "SD-INJECT-001",
+      "category": "injection",
+      "explanationKey": "scan.rule.inject.process",
+      "kind": "pinvoke",
+      "severity": "critical",
+      "tags": [ "attack:T1055" ],
+      "match": [
+        { "entries": [ "VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx", "RtlCreateUserThread", "QueueUserAPC", "NtQueueApcThread", "SetThreadContext", "NtUnmapViewOfSection", "ZwUnmapViewOfSection", "NtWriteVirtualMemory", "NtAllocateVirtualMemory" ] }
+      ]
+    },
+    {
+      "id": "SD-INJECT-002",
+      "category": "injection",
+      "explanationKey": "scan.rule.inject.executableMemory",
+      "kind": "pinvoke",
+      "severity": "warning",
+      "tags": [ "attack:T1055" ],
+      "match": [
+        { "entries": [ "VirtualAlloc", "VirtualProtect", "mprotect" ] }
+      ]
+    },
+    {
+      "id": "SD-INPUT-001",
+      "category": "input-capture",
+      "explanationKey": "scan.rule.input.keyboard",
+      "kind": "pinvoke",
+      "severity": "warning",
+      "tags": [ "attack:T1056.001" ],
+      "match": [
+        { "entries": [ "GetAsyncKeyState", "GetKeyboardState", "SetWindowsHookEx", "RegisterRawInputDevices", "GetRawInputData", "keybd_event", "SendInput" ] }
+      ]
+    },
+    {
+      "id": "SD-INPUT-002",
+      "category": "input-capture",
+      "explanationKey": "scan.rule.input.clipboard",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1115" ],
+      "match": [
+        { "type": "UnityEngine.GUIUtility", "methods": [ "get_systemCopyBuffer", "set_systemCopyBuffer" ] },
+        { "type": "System.Windows.Forms.Clipboard" }
+      ]
+    },
+    {
+      "id": "SD-INPUT-003",
+      "category": "input-capture",
+      "explanationKey": "scan.rule.input.media",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1113", "attack:T1123", "attack:T1125" ],
+      "match": [
+        { "type": "UnityEngine.ScreenCapture", "methodPrefixes": [ "CaptureScreenshot" ] },
+        { "type": "System.Drawing.Graphics", "methods": [ "CopyFromScreen" ] },
+        { "type": "UnityEngine.Microphone" },
+        { "type": "UnityEngine.WebCamTexture", "methods": [ ".ctor", "Play" ] }
+      ]
+    },
+    {
+      "id": "SD-PROCESS-005",
+      "category": "process",
+      "explanationKey": "scan.rule.process.shell",
+      "kind": "string",
+      "severity": "warning",
+      "tags": [ "attack:T1059" ],
+      "patterns": [ "cmd.exe", "powershell", "pwsh.exe", "wscript", "cscript", "mshta", "rundll32", "regsvr32", "certutil", "bitsadmin", "-encodedcommand", "-executionpolicy", "/bin/sh", "/bin/bash", "osascript" ]
+    },
+    {
+      "id": "SD-CAPA-001",
+      "category": "recon",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "attack:T1082" ],
+      "suppressedBy": [ "SD-RECON-001", "SD-RECON-002" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "get MAC address in .NET" },
+      "match": [
+        { "type": "System.Net.NetworkInformation.NetworkInterface", "methods": [ "GetPhysicalAddress" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-002",
+      "category": "input-capture",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "suppressedBy": [ "SD-INPUT-001", "SD-INPUT-002", "SD-INPUT-003" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "capture screenshot in .NET on Android" },
+      "match": [
+        { "type": "Android.Media.Projection.MediaProjectionManager", "methods": [ "CreateScreenCaptureIntent" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-003",
+      "category": "network",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "suppressedBy": [ "SD-NET-001", "SD-NET-002" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "send email in .NET" },
+      "match": [
+        { "type": "System.Web.Mail.SmtpMail", "methods": [ "Send" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-004",
+      "category": "crypto",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "attack:T1140", "mbc:E1027.m05", "mbc:C0031.005" ],
+      "suppressedBy": [ "SD-CRYPTO-001", "SD-CRYPTO-002", "SD-CRYPTO-003", "SD-CRYPTO-004", "SD-CRYPTO-005", "SD-CRYPTO-006" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "decrypt data using TripleDES in .NET" },
+      "match": [
+        { "type": "System.Security.Cryptography.TripleDESCryptoServiceProvider", "methods": [ "CreateDecryptor" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-005",
+      "category": "crypto",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "attack:T1027", "mbc:E1027.m05", "mbc:C0027.004" ],
+      "suppressedBy": [ "SD-CRYPTO-001", "SD-CRYPTO-002", "SD-CRYPTO-003", "SD-CRYPTO-004", "SD-CRYPTO-005", "SD-CRYPTO-006" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "encrypt data using TripleDES in .NET" },
+      "match": [
+        { "type": "System.Security.Cryptography.TripleDESCryptoServiceProvider", "methods": [ "CreateEncryptor" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-006",
+      "category": "crypto",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "attack:T1140", "mbc:C0031.010" ],
+      "suppressedBy": [ "SD-CRYPTO-001", "SD-CRYPTO-002", "SD-CRYPTO-003", "SD-CRYPTO-004", "SD-CRYPTO-005", "SD-CRYPTO-006" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "decrypt data using RSA via WinAPI" },
+      "match": [
+        { "type": "System.Security.Cryptography.RSACryptoServiceProvider", "methods": [ "Decrypt" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-007",
+      "category": "crypto",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "notice",
+      "tags": [ "attack:T1027", "mbc:E1027.m05", "mbc:C0027.011" ],
+      "suppressedBy": [ "SD-CRYPTO-001", "SD-CRYPTO-002", "SD-CRYPTO-003", "SD-CRYPTO-004", "SD-CRYPTO-005", "SD-CRYPTO-006" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "encrypt data using RSA via WinAPI" },
+      "match": [
+        { "type": "System.Security.Cryptography.RSACryptoServiceProvider", "methods": [ "Encrypt" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-008",
+      "category": "input-capture",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1115" ],
+      "suppressedBy": [ "SD-INPUT-001", "SD-INPUT-002", "SD-INPUT-003" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "check clipboard data" },
+      "match": [
+        { "type": "System.Windows.Forms.Clipboard", "methods": [ "ContainsAudio", "ContainsData", "ContainsFileDropList", "ContainsImage", "ContainsText" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-009",
+      "category": "native",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "notice",
+      "suppressedBy": [ "SD-PINVOKE-001", "SD-NATIVE-001", "SD-NATIVE-002", "SD-NATIVE-003" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "access unmanaged COM objects in .NET" },
+      "match": [
+        { "type": "System.Runtime.InteropServices.Marshal", "methods": [ "GetTypeFromCLSID" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-010",
+      "category": "input-capture",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "suppressedBy": [ "SD-INPUT-001", "SD-INPUT-002", "SD-INPUT-003" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "access camera in .NET on Android" },
+      "match": [
+        { "type": "Android.Hardware.Camera", "methods": [ "Open" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-011",
+      "category": "input-capture",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "suppressedBy": [ "SD-INPUT-001", "SD-INPUT-002", "SD-INPUT-003" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "send keystrokes" },
+      "match": [
+        { "type": "System.Windows.Forms.SendKeys", "methods": [ "Send", "SendWait" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-012",
+      "category": "native",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "notice",
+      "suppressedBy": [ "SD-PINVOKE-001", "SD-NATIVE-001", "SD-NATIVE-002", "SD-NATIVE-003" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "allocate unmanaged memory in .NET" },
+      "match": [
+        { "type": "System.Runtime.InteropServices.Marshal", "methods": [ "AllocHGlobal" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-014",
+      "category": "process",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "mbc:C0017" ],
+      "suppressedBy": [ "SD-PROCESS-001", "SD-PROCESS-002", "SD-PROCESS-003", "SD-PROCESS-004", "SD-PROCESS-005" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "create process in .NET" },
+      "match": [
+        { "type": "System.Diagnostics.Process", "methods": [ "Start" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-015",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1027.004" ],
+      "suppressedBy": [ "SD-DYNLOAD-001", "SD-DYNLOAD-002" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "compile .NET assembly" },
+      "match": [
+        { "type": "System.CodeDom.Compiler.CodeDomProvider", "methods": [ "CompileAssemblyFromDom", "CompileAssemblyFromFile", "CompileAssemblyFromSource" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-016",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1620" ],
+      "suppressedBy": [ "SD-DYNLOAD-001", "SD-DYNLOAD-002" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "execute .NET assembly" },
+      "match": [
+        { "type": "System.AppDomain", "methods": [ "ExecuteAssembly", "ExecuteAssemblyByName" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-017",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "suppressedBy": [ "SD-DYNLOAD-001", "SD-DYNLOAD-002" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "generate method via reflection in .NET" },
+      "match": [
+        { "type": "System.Reflection.Emit.DynamicMethod", "methods": [ "GetILGenerator", "ctor" ] },
+        { "type": "System.Reflection.Emit.ILGenerator", "methods": [ "Emit", "EmitCall", "EmitCalli", "EmitWriteLine" ] }
+      ]
+    },
+    {
+      "id": "SD-CAPA-018",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.capa",
+      "kind": "call",
+      "severity": "warning",
+      "tags": [ "attack:T1620" ],
+      "suppressedBy": [ "SD-DYNLOAD-001", "SD-DYNLOAD-002" ],
+      "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "load .NET assembly" },
+      "match": [
+        { "type": "System.AppDomain", "methods": [ "Load" ] },
+        { "type": "System.Reflection.Assembly", "methods": [ "Load", "LoadFile", "LoadFrom", "LoadWithPartialName", "ReflectionOnlyLoad", "ReflectionOnlyLoadFrom", "UnsafeLoadFrom" ] }
+      ]
     }
   ],
   "capabilityMappings": {

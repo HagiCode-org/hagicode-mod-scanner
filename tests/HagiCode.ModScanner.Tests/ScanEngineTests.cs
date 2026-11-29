@@ -133,7 +133,7 @@ public class ScanEngineTests
         request.Capabilities = new CapabilityInput { Status = "known", Declared = ["process"] };
         var file = Scan(request).Findings.Single(f => f.RuleId == "SD-FILE-001");
 
-        Assert.Equal("unmapped", file.CapabilityComparison.Status);
+        Assert.Equal("undeclared", file.CapabilityComparison.Status);
     }
 
     [Fact]
