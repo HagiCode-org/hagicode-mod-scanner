@@ -109,12 +109,17 @@ internal static class AssemblyInspector
 
         var hits = new List<RawHit>();
         var undecodable = new List<string>();
-        var refs = new List<IlWalker.MethodReference>();
+        var instructions = new List<IlWalker.Instruction>();
+        var branchTargets = new HashSet<int>();
         var analyzed = 0;
         var skipped = 0;
 
         var pinvokeRules = rules.Rules.Where(r => r.Kind == RuleKind.PInvoke).ToList();
         var callRules = rules.Rules.Where(r => r.Kind == RuleKind.Call).ToList();
+        var detectors = new Detectors(rules, reader);
+
+        detectors.AssemblyLevel(pe, hits);
+        detectors.PointerFields(hits);
 
         foreach (var handle in reader.MethodDefinitions)
         {
@@ -148,35 +153,51 @@ internal static class AssemblyInspector
 
             if (method.RelativeVirtualAddress == 0) continue;
 
+            MethodBodyBlock bodyBlock;
             byte[] il;
             try
             {
-                il = pe.GetMethodBody(method.RelativeVirtualAddress).GetILBytes() ?? Array.Empty<byte>();
+                bodyBlock = pe.GetMethodBody(method.RelativeVirtualAddress);
+                il = bodyBlock.GetILBytes() ?? Array.Empty<byte>();
             }
             catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or IndexOutOfRangeException or ArgumentOutOfRangeException)
             {
                 skipped++;
                 undecodable.Add(token);
+                detectors.UndecodableMethod(new MethodInfoRef(declaring, name, signature, token, default), hits);
                 continue;
             }
 
-            refs.Clear();
-            if (!IlWalker.TryCollectMethodReferences(il, refs))
+            var methodRef = new MethodInfoRef(declaring, name, signature, token, bodyBlock.LocalSignature);
+            detectors.PointerSignature(method, methodRef, hits);
+
+            instructions.Clear();
+            branchTargets.Clear();
+            if (!IlWalker.TryDecode(il, instructions, branchTargets))
             {
                 skipped++;
                 undecodable.Add(token);
+                detectors.UndecodableMethod(methodRef, hits);
                 continue;
             }
             analyzed++;
 
-            foreach (var reference in refs)
+            BodyAnalysis? body = null;
+            BodyAnalysis Body() => body ??= new BodyAnalysis(reader, instructions, branchTargets);
+
+            for (var i = 0; i < instructions.Count; i++)
             {
-                var call = ResolveCall(reader, MetadataTokens.EntityHandle(reference.Token));
+                var ins = instructions[i];
+                var isCall = ins.Code is 0x27 or 0x28 or 0x6F or 0x73 or 0xFE06 or 0xFE07;
+                if (!isCall) continue;
+
+                var call = CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(ins.Operand));
                 if (call is null) continue;
 
+                var index = i;
                 foreach (var rule in callRules)
                 {
-                    if (!CallMatches(rule, call)) continue;
+                    if (!CallMatching.Matches(rule, call, () => FirstStringArgument(Body(), index, call, ins))) continue;
                     hits.Add(new RawHit
                     {
                         Rule = rule,
@@ -184,11 +205,13 @@ internal static class AssemblyInspector
                         MethodName = name,
                         MethodSignature = signature,
                         MethodToken = token,
-                        IlOffset = reference.Offset,
+                        IlOffset = ins.Offset,
                         MatchedTarget = call.TypeName + "." + call.MethodName,
                     });
                 }
             }
+
+            if (detectors.NeedsBodyAnalysis) detectors.Body(Body(), methodRef, hits);
         }
 
         return new InspectionResult
@@ -201,60 +224,58 @@ internal static class AssemblyInspector
             MethodsAnalyzed = analyzed,
             MethodsSkipped = skipped,
             UndecodableMethodTokens = undecodable,
-            Hits = hits,
+            Hits = ApplySuppression(hits),
         };
     }
 
-    private sealed record CallTarget(string Assembly, string TypeName, string MethodName, IReadOnlyList<string> Parameters);
-
-    /// <summary>
-    /// Resolves a call token to the referenced member. Calls to methods defined in the same module are
-    /// not matched: the rules describe framework and library APIs, and a mod defining its own type with
-    /// the same name must not produce a finding.
-    /// </summary>
-    private static CallTarget? ResolveCall(MetadataReader reader, EntityHandle handle)
+    /// <summary>The literal text of a call's first string argument, or null when it is not a literal the Scanner can see.</summary>
+    private static string? FirstStringArgument(BodyAnalysis body, int index, CallTarget call, IlWalker.Instruction ins)
     {
-        if (handle.Kind == HandleKind.MethodSpecification)
+        var total = call.Parameters.Count + (call.HasThis && ins.Code != 0x73 ? 1 : 0);
+        var argument = call.HasThis && ins.Code != 0x73 ? 1 : 0;
+        var producer = body.FindProducer(index, argument, total);
+        if (producer < 0 || !BodyAnalysis.IsLdstr(body.Instructions[producer])) return null;
+        try
         {
-            var spec = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
-            handle = spec.Method;
+            return body.UserString(body.Instructions[producer]);
         }
-
-        if (handle.Kind != HandleKind.MemberReference) return null;
-
-        var member = reader.GetMemberReference((MemberReferenceHandle)handle);
-        if (member.Parent.Kind is HandleKind.MethodDefinition or HandleKind.ModuleReference) return null;
-
-        var signature = member.DecodeMethodSignature(MetadataNames.Instance, null);
-        var parameters = signature.ParameterTypes
-            .Select(RulePack.NormalizeTypeName)
-            .ToList();
-
-        return new CallTarget(
-            Assembly: MetadataNames.AssemblyOf(reader, member.Parent),
-            TypeName: RulePack.NormalizeTypeName(MetadataNames.TypeName(reader, member.Parent)),
-            MethodName: reader.GetString(member.Name),
-            Parameters: parameters);
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException)
+        {
+            return null;
+        }
     }
 
-    private static bool CallMatches(Rule rule, CallTarget call)
+    /// <summary>
+    /// Drops a hit when another rule that outranks it matched the same instruction, so one call is described
+    /// by its most specific rule instead of by every rule whose matcher happens to cover it.
+    /// </summary>
+    private static List<RawHit> ApplySuppression(List<RawHit> hits)
     {
-        foreach (var match in rule.Matches)
+        if (!hits.Any(h => h.Rule.SuppressedBy.Count > 0)) return hits;
+
+        var matchedAt = hits
+            .Where(h => h.IlOffset is not null)
+            .GroupBy(h => (h.MethodToken, h.IlOffset))
+            .ToDictionary(g => g.Key, g => g.Select(h => h.Rule.Id).ToHashSet(StringComparer.Ordinal));
+
+        return hits.Where(h =>
         {
-            if (match.TypeName != call.TypeName) continue;
-            if (match.Methods is { Count: > 0 } && !match.Methods.Contains(call.MethodName, StringComparer.Ordinal)) continue;
-            if (match.Assemblies is { Count: > 0 } && !match.Assemblies.Contains(call.Assembly, StringComparer.OrdinalIgnoreCase)) continue;
-            if (match.Parameters is { Count: > 0 } && !match.Parameters.Any(p => p.SequenceEqual(call.Parameters, StringComparer.Ordinal))) continue;
-            return true;
-        }
-        return false;
+            if (h.Rule.SuppressedBy.Count == 0 || h.IlOffset is null) return true;
+            return !h.Rule.SuppressedBy.Any(id => matchedAt[(h.MethodToken, h.IlOffset)].Contains(id));
+        }).ToList();
     }
 
     private static bool PInvokeMatches(Rule rule, string moduleName)
     {
         if (rule.Matches.Count == 0) return true;
-        return rule.Matches.Any(m => m.Modules is not { Count: > 0 }
-            || m.Modules.Contains(moduleName, StringComparer.OrdinalIgnoreCase));
+        return rule.Matches.Any(m =>
+        {
+            var hasModules = m.Modules is { Count: > 0 };
+            var hasContains = m.ModuleContains is { Count: > 0 };
+            if (!hasModules && !hasContains) return true;
+            return (hasModules && m.Modules!.Contains(moduleName, StringComparer.OrdinalIgnoreCase))
+                || (hasContains && m.ModuleContains!.Any(c => moduleName.Contains(c, StringComparison.OrdinalIgnoreCase)));
+        });
     }
 
     internal static string TokenHex(EntityHandle handle) =>

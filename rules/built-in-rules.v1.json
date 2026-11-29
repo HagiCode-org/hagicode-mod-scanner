@@ -1,14 +1,58 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.0.0",
+  "ruleSetVersion": "1.1.0",
   "rules": [
     {
       "id": "SD-PROCESS-001",
       "category": "process",
       "explanationKey": "scan.rule.process",
       "kind": "call",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
         { "type": "System.Diagnostics.Process", "methods": [ "Start" ] }
+      ]
+    },
+    {
+      "id": "SD-PROCESS-002",
+      "category": "process",
+      "explanationKey": "scan.rule.process.other",
+      "kind": "call",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "suppressedBy": [ "SD-PROCESS-001" ],
+      "match": [
+        { "type": "System.Diagnostics.Process" },
+        { "type": "System.Diagnostics.ProcessStartInfo" }
+      ]
+    },
+    {
+      "id": "SD-PROCESS-003",
+      "category": "process",
+      "explanationKey": "scan.rule.process.openUrl",
+      "kind": "call",
+      "severity": "notice",
+      "match": [
+        {
+          "type": "UnityEngine.Application",
+          "methods": [ "OpenURL" ],
+          "argument": { "mode": "literalPrefix", "prefixes": [ "https://", "http://" ] }
+        }
+      ]
+    },
+    {
+      "id": "SD-PROCESS-004",
+      "category": "process",
+      "explanationKey": "scan.rule.process.openUrlComputed",
+      "kind": "call",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "match": [
+        {
+          "type": "UnityEngine.Application",
+          "methods": [ "OpenURL" ],
+          "argument": { "mode": "otherwise", "prefixes": [ "https://", "http://" ] }
+        }
       ]
     },
     {
@@ -16,18 +60,56 @@
       "category": "files",
       "explanationKey": "scan.rule.files",
       "kind": "call",
+      "severity": "warning",
       "match": [
         {
           "type": "System.IO.File",
-          "methods": [
-            "AppendAllLines", "AppendAllText", "Copy", "Create", "Delete", "Move",
-            "OpenWrite", "Replace", "WriteAllBytes", "WriteAllLines", "WriteAllText"
-          ]
+          "methods": [ "AppendAllLines", "AppendAllText", "Copy", "Create", "Delete", "Move", "OpenWrite", "Replace", "WriteAllBytes", "WriteAllLines", "WriteAllText" ]
         },
+        { "type": "System.IO.Directory", "methods": [ "CreateDirectory", "Delete", "Move" ] }
+      ]
+    },
+    {
+      "id": "SD-FILE-002",
+      "category": "files",
+      "explanationKey": "scan.rule.files.other",
+      "kind": "call",
+      "severity": "notice",
+      "suppressedBy": [ "SD-FILE-001" ],
+      "match": [
+        { "type": "System.IO.File" },
+        { "type": "System.IO.FileStream" },
+        { "type": "System.IO.Directory" },
+        { "type": "System.IO.FileInfo" },
+        { "type": "System.IO.DirectoryInfo" },
+        { "type": "System.IO.FileSystemInfo" },
+        { "type": "System.IO.FileSystemWatcher" },
+        { "type": "System.IO.DriveInfo" },
+        { "type": "System.IO.Compression.ZipFile" },
+        { "type": "UnityEngine.Windows.File" },
+        { "type": "UnityEngine.Windows.Directory" },
+        { "type": "UnityEngine.ScreenCapture" },
+        { "type": "Microsoft.Win32.Registry" },
+        { "type": "Microsoft.Win32.RegistryKey" },
+        { "type": "ES3File" },
+        { "type": "ES3Writer" },
+        { "type": "ES3Reader" },
+        { "type": "ES3Stream" },
+        { "type": "ES3Directory" },
+        { "typePrefixes": [ "System.IO.IsolatedStorage.", "System.IO.MemoryMappedFiles." ] },
+        { "type": "System.IO.StreamWriter", "methods": [ ".ctor" ], "firstParameter": "System.String" },
+        { "type": "System.IO.StreamReader", "methods": [ ".ctor" ], "firstParameter": "System.String" },
+        { "type": "UnityEngine.AssetBundle", "methods": [ "LoadFromFile", "LoadFromFileAsync", "RecompressAssetBundleAsync" ] },
         {
-          "type": "System.IO.Directory",
-          "methods": [ "CreateDirectory", "Delete", "Move" ]
-        }
+          "type": "ES3",
+          "methods": [ "SaveRaw", "AppendRaw", "LoadRawBytes", "LoadRawString", "SaveImage", "LoadImage", "LoadAudio", "CopyFile", "CopyDirectory", "RenameFile", "RenameDirectory", "DeleteFile", "DeleteDirectory", "FileExists", "DirectoryExists", "GetFiles", "GetDirectories", "CreateBackup", "RestoreBackup", "GetTimestamp", "StoreCachedFile", "CacheFile", "Init" ]
+        },
+        { "type": "ES3Settings", "methods": [ ".ctor" ], "firstParameter": "System.String" },
+        { "type": "System.Xml.Linq.XDocument", "methods": [ "Load", "Save", "Create" ], "firstParameter": "System.String" },
+        { "type": "System.Xml.Linq.XElement", "methods": [ "Load", "Save", "Create" ], "firstParameter": "System.String" },
+        { "type": "System.Xml.XmlDocument", "methods": [ "Load", "Save", "Create" ], "firstParameter": "System.String" },
+        { "type": "System.Xml.XmlReader", "methods": [ "Load", "Save", "Create" ], "firstParameter": "System.String" },
+        { "type": "System.Xml.XmlWriter", "methods": [ "Load", "Save", "Create" ], "firstParameter": "System.String" }
       ]
     },
     {
@@ -35,6 +117,7 @@
       "category": "network",
       "explanationKey": "scan.rule.network",
       "kind": "call",
+      "severity": "warning",
       "match": [
         { "type": "System.Net.WebClient" },
         { "type": "System.Net.Http.HttpClient" },
@@ -44,15 +127,31 @@
       ]
     },
     {
+      "id": "SD-NET-002",
+      "category": "network",
+      "explanationKey": "scan.rule.network.other",
+      "kind": "call",
+      "severity": "warning",
+      "suppressedBy": [ "SD-NET-001" ],
+      "match": [
+        {
+          "typePrefixes": [ "System.Net.", "UnityEngine.Networking.UnityWebRequest", "Steamworks.SteamHTTP", "Steamworks.SteamNetworking", "Steamworks.SteamNetworkingSockets", "Steamworks.SteamNetworkingMessages" ],
+          "excludeTypes": [ "System.Net.WebUtility", "System.Net.IPAddress", "System.Net.IPEndPoint" ],
+          "excludeTypePrefixes": [ "System.Net.Mime." ]
+        },
+        { "type": "UnityEngine.WWW" },
+        { "type": "UnityEngine.Ping" }
+      ]
+    },
+    {
       "id": "SD-DYNLOAD-001",
       "category": "dynamic-code",
       "explanationKey": "scan.rule.dynamic",
       "kind": "call",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
       "match": [
-        {
-          "type": "System.Reflection.Assembly",
-          "methods": [ "Load", "LoadFile", "LoadFrom", "LoadWithPartialName", "UnsafeLoadFrom" ]
-        },
+        { "type": "System.Reflection.Assembly", "methods": [ "Load", "LoadFile", "LoadFrom", "LoadWithPartialName", "UnsafeLoadFrom" ] },
         {
           "type": "System.Runtime.Loader.AssemblyLoadContext",
           "methods": [ "Load", "LoadFromAssemblyName", "LoadFromAssemblyPath", "LoadFromStream", "LoadUnmanagedDll" ]
@@ -60,24 +159,311 @@
       ]
     },
     {
+      "id": "SD-DYNLOAD-002",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.dynamic.other",
+      "kind": "call",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "suppressedBy": [ "SD-DYNLOAD-001" ],
+      "match": [
+        {
+          "typePrefixes": [ "System.Reflection.Emit.", "System.Runtime.Loader.", "System.CodeDom.", "Microsoft.CSharp.CSharpCodeProvider", "System.Runtime.Serialization.Formatters.", "System.Runtime.Serialization.NetDataContractSerializer" ],
+          "excludeTypes": [ "System.Reflection.Emit.OpCode", "System.Reflection.Emit.OpCodes", "System.Reflection.Emit.ILGenerator", "System.Reflection.Emit.Label", "System.Reflection.Emit.LocalBuilder", "System.Reflection.Emit.FlowControl", "System.Reflection.Emit.OperandType", "System.Reflection.Emit.OpCodeType", "System.Reflection.Emit.StackBehaviour", "System.Reflection.Emit.PackingSize" ]
+        },
+        { "type": "System.Reflection.Assembly", "methods": [ "ReflectionOnlyLoad", "ReflectionOnlyLoadFrom", "LoadModule" ] },
+        {
+          "type": "System.AppDomain",
+          "methods": [ "Load", "DefineDynamicAssembly", "ExecuteAssembly", "ExecuteAssemblyByName", "CreateInstanceFrom", "CreateInstanceFromAndUnwrap", "CreateInstance", "CreateInstanceAndUnwrap" ]
+        },
+        { "type": "System.Activator", "methods": [ "CreateInstance" ], "firstParameter": "System.String" },
+        { "type": "System.Activator", "methods": [ "CreateInstanceFrom", "CreateComInstanceFrom" ] },
+        { "type": "System.Linq.Expressions.LambdaExpression", "methods": [ "Compile" ] },
+        { "type": "System.Linq.Expressions.Expression", "methods": [ "Compile" ] }
+      ]
+    },
+    {
       "id": "SD-PINVOKE-001",
       "category": "native",
       "explanationKey": "scan.rule.native",
       "kind": "pinvoke",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
       "match": []
+    },
+    {
+      "id": "SD-NATIVE-001",
+      "category": "native",
+      "explanationKey": "scan.rule.native.interop",
+      "kind": "call",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "match": [
+        { "type": "System.Runtime.InteropServices.Marshal", "excludeMethods": [ "GetActiveObject", "BindToMoniker" ] },
+        { "type": "System.Runtime.InteropServices.NativeLibrary" },
+        { "type": "System.Runtime.CompilerServices.Unsafe" },
+        { "type": "Unity.Collections.LowLevel.Unsafe.UnsafeUtility" }
+      ]
+    },
+    {
+      "id": "SD-NATIVE-002",
+      "category": "native",
+      "explanationKey": "scan.rule.native.calli",
+      "kind": "heuristic",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "detector": "calli"
+    },
+    {
+      "id": "SD-NATIVE-003",
+      "category": "native",
+      "explanationKey": "scan.rule.native.pointer",
+      "kind": "heuristic",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "detector": "pointer-signature"
+    },
+    {
+      "id": "SD-REFLECT-001",
+      "category": "reflection-external",
+      "explanationKey": "scan.rule.reflection.dynamic",
+      "kind": "call",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "match": [
+        { "typePrefixes": [ "Microsoft.CSharp.RuntimeBinder.", "System.Runtime.CompilerServices.CallSite" ] }
+      ]
+    },
+    {
+      "id": "SD-REFLECT-002",
+      "category": "reflection-external",
+      "explanationKey": "scan.rule.reflection.com",
+      "kind": "call",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "match": [
+        { "type": "System.Type", "methods": [ "GetTypeFromProgID", "GetTypeFromCLSID" ] },
+        { "type": "System.Runtime.InteropServices.Marshal", "methods": [ "GetActiveObject", "BindToMoniker" ] }
+      ]
+    },
+    {
+      "id": "SD-REFLECT-003",
+      "category": "reflection-external",
+      "explanationKey": "scan.rule.reflection.external",
+      "kind": "heuristic",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "detector": "computed-reflection"
+    },
+    {
+      "id": "SD-THREAD-001",
+      "category": "threads",
+      "explanationKey": "scan.rule.threads",
+      "kind": "call",
+      "severity": "warning",
+      "gameVerdicts": { "probably-stolen": "retiring" },
+      "match": [
+        { "type": "System.Threading.Thread", "methods": [ ".ctor", "Start" ] },
+        {
+          "type": "System.Threading.ThreadPool",
+          "methods": [ "QueueUserWorkItem", "UnsafeQueueUserWorkItem", "RegisterWaitForSingleObject", "UnsafeRegisterWaitForSingleObject", "UnsafeQueueNativeOverlapped" ]
+        },
+        { "type": "System.Threading.Tasks.Parallel" },
+        { "type": "System.Threading.Timer" },
+        { "type": "System.Timers.Timer" },
+        { "type": "System.Threading.Tasks.Task", "methods": [ "Run", ".ctor", "Start", "Delay", "ContinueWith", "RunSynchronously" ] },
+        { "type": "System.Threading.Tasks.TaskFactory", "methods": [ "StartNew", "ContinueWhenAll", "ContinueWhenAny", "FromAsync" ] }
+      ]
+    },
+    {
+      "id": "SD-STEAM-001",
+      "category": "steam",
+      "explanationKey": "scan.rule.steam",
+      "kind": "call",
+      "severity": "notice",
+      "suppressedBy": [ "SD-STEAM-002", "SD-STEAM-003" ],
+      "match": [
+        { "typePrefixes": [ "Steamworks." ], "excludeTypeSuffixes": [ "_t" ], "excludeTypes": [ "Steamworks.CSteamID", "Steamworks.CGameID" ] }
+      ]
+    },
+    {
+      "id": "SD-STEAM-002",
+      "category": "steam",
+      "explanationKey": "scan.rule.steam.account",
+      "kind": "call",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "match": [
+        {
+          "type": "Steamworks.SteamUser",
+          "methods": [ "GetAuthSessionTicket", "GetAuthTicketForWebApi", "RequestEncryptedAppTicket", "GetEncryptedAppTicket", "BeginAuthSession", "InitiateGameConnection", "InitiateGameConnection_DEPRECATED", "RequestStoreAuthURL", "StartVoiceRecording", "GetVoice", "GetAvailableVoice" ]
+        },
+        {
+          "type": "Steamworks.SteamFriends",
+          "methods": [ "ReplyToFriendMessage", "SendClanChatMessage", "InviteUserToGame", "ActivateGameOverlayInviteDialog", "ActivateGameOverlayInviteDialogConnectString" ]
+        },
+        { "type": "Steamworks.SteamMatchmaking", "methods": [ "SendLobbyChatMsg", "InviteUserToLobby" ] },
+        { "type": "Steamworks.SteamAPI", "excludeMethods": [ "IsSteamRunning" ] },
+        { "type": "Steamworks.SteamClient" },
+        { "type": "Steamworks.NativeMethods" },
+        { "type": "Steamworks.CSteamAPIContext" },
+        { "type": "Steamworks.CSteamGameServerAPIContext" },
+        { "type": "Steamworks.SteamEncryptedAppTicket" },
+        { "type": "Steamworks.GameServer" },
+        { "typePrefixes": [ "Steamworks.SteamGameServer" ], "excludeTypes": [ "Steamworks.SteamGameServerUGC" ] }
+      ]
+    },
+    {
+      "id": "SD-STEAM-003",
+      "category": "steam",
+      "explanationKey": "scan.rule.steam.workshopWrite",
+      "kind": "call",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "match": [
+        {
+          "typePrefixes": [ "Steamworks.SteamUGC", "Steamworks.SteamGameServerUGC" ],
+          "methods": [ "CreateItem", "StartItemUpdate", "SubmitItemUpdate", "DeleteItem", "SubscribeItem", "AddItemKeyValueTag", "RemoveItemKeyValueTags", "RemoveAllItemKeyValueTags", "AddItemPreviewFile", "AddItemPreviewVideo", "UpdateItemPreviewFile", "UpdateItemPreviewVideo", "RemoveItemPreview", "AddContentDescriptor", "RemoveContentDescriptor", "SetAllowLegacyUpload", "SetUserItemVote", "AddItemToFavorites", "RemoveItemFromFavorites", "AddDependency", "RemoveDependency", "AddAppDependency", "RemoveAppDependency", "StartPlaytimeTracking", "StopPlaytimeTracking", "StopPlaytimeTrackingForAllItems", "BInitWorkshopForGameServer", "SuspendDownloads", "SetSubscriptionsLoadOrder", "DownloadItem", "UnsubscribeItem" ],
+          "methodPrefixes": [ "SetItem" ]
+        },
+        {
+          "type": "Steamworks.SteamRemoteStorage",
+          "methods": [ "FileShare", "FileDelete", "FileForget", "SetSyncPlatforms", "BeginFileWriteBatch", "EndFileWriteBatch", "PublishWorkshopFile", "PublishVideo", "CreatePublishedFileUpdateRequest", "CommitPublishedFileUpdate", "SubscribePublishedFile", "UnsubscribePublishedFile", "DeletePublishedFile", "SetUserPublishedFileAction", "UpdateUserPublishedItemVote", "UGCDownload", "UGCDownloadToLocation" ],
+          "methodPrefixes": [ "FileWrite", "UpdatePublishedFile" ]
+        }
+      ]
+    },
+    {
+      "id": "SD-STEAM-004",
+      "category": "steam-auth",
+      "explanationKey": "scan.rule.steam.auth",
+      "kind": "call",
+      "severity": "warning",
+      "match": [
+        { "type": "ModHelper", "methods": [ "RequestSteamAuthTicket", "CancelSteamAuthTicket" ] }
+      ]
+    },
+    {
+      "id": "SD-STEAM-005",
+      "category": "steam",
+      "explanationKey": "scan.rule.steam.native",
+      "kind": "pinvoke",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "match": [
+        { "moduleContains": [ "steam", "sdkencryptedappticket" ] }
+      ]
+    },
+    {
+      "id": "SD-STEAM-006",
+      "category": "steam",
+      "explanationKey": "scan.rule.steam.strings",
+      "kind": "string",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "patterns": [ "steam_api.dll", "steam_api64.dll", "steamclient.dll", "steamclient64.dll", "sdkencryptedappticket", "steamapi_isteam", "steamapi_init", "isteamugc_", "isteamremotestorage_", "isteamuser_", "isteamclient_" ]
+    },
+    {
+      "id": "SD-CRED-001",
+      "category": "credential-access",
+      "explanationKey": "scan.rule.credentials",
+      "kind": "string",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "patterns": [ "local storage\\leveldb", "local storage/leveldb", "\\login data", "/login data", "\\web data", "/web data", "\\cookies", "/cookies", "loginusers.vdf", "ssfn", "\\discord\\", "/discord/", "discordcanary", "discordptb", "\\wallets\\", "wallet.dat", "metamask", "exodus\\", "electrum\\", "\\tdata", "/tdata", "config.vdf", "\\steam\\config", "/steam/config" ]
+    },
+    {
+      "id": "SD-PAYLOAD-001",
+      "category": "payload",
+      "explanationKey": "scan.rule.payload.executable",
+      "kind": "heuristic",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "detector": "payload-resource"
+    },
+    {
+      "id": "SD-PAYLOAD-002",
+      "category": "payload",
+      "explanationKey": "scan.rule.payload.bundledFramework",
+      "kind": "heuristic",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "detector": "bundled-framework"
+    },
+    {
+      "id": "SD-OBFUSC-001",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.undecodable",
+      "kind": "heuristic",
+      "severity": "warning",
+      "detector": "undecodable-method"
+    },
+    {
+      "id": "SD-OBFUSC-002",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.opaqueResource",
+      "kind": "heuristic",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "detector": "opaque-resource"
+    },
+    {
+      "id": "SD-OBFUSC-003",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.opaqueFieldData",
+      "kind": "heuristic",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "detector": "opaque-field-data"
+    },
+    {
+      "id": "SD-OBFUSC-004",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.opaqueString",
+      "kind": "heuristic",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "detector": "opaque-string"
+    },
+    {
+      "id": "SD-OBFUSC-005",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.names",
+      "kind": "heuristic",
+      "severity": "warning",
+      "detector": "obfuscated-names"
+    },
+    {
+      "id": "SD-OBFUSC-006",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.marker",
+      "kind": "heuristic",
+      "severity": "warning",
+      "detector": "obfuscator-marker"
     }
   ],
   "capabilityMappings": {
     "probably-stolen": {
-      "SD-PROCESS-001": "process"
+      "SD-PROCESS-001": "process",
+      "SD-PROCESS-003": "process",
+      "SD-FILE-001": "files",
+      "SD-FILE-002": "files",
+      "SD-NET-001": "network",
+      "SD-NET-002": "network",
+      "SD-DYNLOAD-001": "dynamic-code",
+      "SD-DYNLOAD-002": "dynamic-code",
+      "SD-PINVOKE-001": "native",
+      "SD-NATIVE-001": "native",
+      "SD-NATIVE-002": "native",
+      "SD-NATIVE-003": "native",
+      "SD-REFLECT-001": "reflection-external",
+      "SD-REFLECT-002": "reflection-external",
+      "SD-REFLECT-003": "reflection-external",
+      "SD-THREAD-001": "threads",
+      "SD-STEAM-001": "steam",
+      "SD-STEAM-004": "steam-auth"
     },
     "duckov": {}
   },
-  "trustedReferencePrefixes": [
-    "System",
-    "mscorlib",
-    "netstandard",
-    "Microsoft.CSharp",
-    "WindowsBase"
-  ]
+  "trustedReferencePrefixes": [ "System", "mscorlib", "netstandard", "Microsoft.CSharp", "WindowsBase" ]
 }

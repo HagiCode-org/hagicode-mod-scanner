@@ -170,6 +170,13 @@ public sealed class FindingResult
     /// <summary>Hex token of the MemberRef or MethodDef that carries the declaration, when applicable.</summary>
     [JsonPropertyName("metadataLocation")] public string? MetadataLocation { get; set; }
     [JsonPropertyName("capabilityComparison")] public CapabilityComparison CapabilityComparison { get; set; } = new();
+    /// <summary>notice | warning | critical. Absent when the rule pack does not grade the rule.</summary>
+    [JsonPropertyName("severity")] public string? Severity { get; set; }
+    /// <summary>
+    /// What the game's own mod loader does with this evidence: refused (it will not enable the mod) or retiring
+    /// (allowed today, announced for removal). Absent when the pack records no verdict for the report's game.
+    /// </summary>
+    [JsonPropertyName("gameVerdict")] public string? GameVerdict { get; set; }
 }
 
 public sealed class Diagnostic

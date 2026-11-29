@@ -10,6 +10,8 @@ namespace SuperDucky.Scanner.Tests;
 /// Golden reports recorded from the pre-move Scanner (the SuperDucky copy before the move) on committed fixtures.
 /// The port must reproduce rule matches, locations, coverage and outcome. Only two things are normalized: the
 /// scanner version (the port is 0.1.0; the pre-move build was 1.0.0) and the absolute input folder.
+/// They run against the frozen 1.0.0 rule pack: the engine must keep reproducing that pack's reports even as
+/// the shipped pack grows, so a newer pack never silently changes what an older pack means.
 /// </summary>
 public class GoldenReportTests
 {
@@ -34,7 +36,7 @@ public class GoldenReportTests
         requestNode["inputRoot"] = input;
         var request = requestNode.Deserialize<ScanRequest>(Wire.Options)!;
 
-        var report = ScanEngine.Run(request, Fixtures.LoadRules(), "0.1.0");
+        var report = ScanEngine.Run(request, Fixtures.LoadLegacyRules(), "0.1.0");
         var actual = Normalize(JsonNode.Parse(JsonSerializer.Serialize(report, Wire.Options)), input);
 
         var expected = JsonNode.Parse(File.ReadAllText(Path.Combine(baseDir, "golden", "expected", name + ".json")));

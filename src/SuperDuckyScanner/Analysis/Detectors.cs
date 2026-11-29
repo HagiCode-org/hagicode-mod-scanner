@@ -1,0 +1,846 @@
+using System.Globalization;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
+using System.Text;
+using SuperDucky.Scanner.Rules;
+
+namespace SuperDucky.Scanner.Analysis;
+
+/// <summary>
+/// The structural checks a heuristic rule can name. They look at what an assembly is made of rather than
+/// at one API call: opaque payloads, unreadable identifiers, undecodable code, native escape hatches and
+/// reflection the Scanner cannot follow. Each one is ported from, or modelled on, the checks the Probably
+/// Stolen mod loader runs on a mod before it enables it. Every check only reads metadata and bytes.
+/// </summary>
+internal sealed class Detectors
+{
+    /// <summary>Entropy above this, on at least <see cref="OpaqueMinBytes"/> bytes of unknown format, reads as packed or encrypted.</summary>
+    internal const double OpaqueEntropyBits = 7.5;
+    internal const int OpaqueMinBytes = 512;
+    internal const int OpaqueStringChars = 1024;
+    private const int OpaqueMaxAnalyzedBytes = 8 * 1024 * 1024;
+
+    private static readonly string[] ObfuscatorMarkerTypes =
+    [
+        "ConfusedByAttribute", "ObfuscatedByAttribute", "DotfuscatorAttribute", "BabelObfuscatorAttribute",
+        "BabelAttribute", "ProtectedWithCryptoObfuscatorAttribute", "AgileDotNetRT", "ObfuscatedByGoliath",
+    ];
+
+    private static readonly string[] ObfuscatorMarkerNamespaces =
+    [
+        "SmartAssembly.", "Confuser", "Eazfuscator", "NineRays.", "Xenocode.",
+    ];
+
+    private static readonly string[] BundledFrameworkNamespaces = ["HarmonyLib", "MonoMod", "Mono.Cecil"];
+    private static readonly string[] BundledFrameworkAssemblies = ["0Harmony", "MonoMod", "Mono.Cecil"];
+
+    /// <summary>Assembly name prefixes the loader treats as part of the runtime, the engine or the patch library.</summary>
+    private static readonly string[] ExternalScopePrefixes =
+    [
+        "mscorlib", "netstandard", "System", "Mono.", "Microsoft.", "UnityEngine", "UnityEditor", "Unity.",
+        "0Harmony", "MonoMod", "Steamworks", "com.rlabrecque",
+    ];
+
+    private static readonly string[] ExternalNamePrefixes =
+    [
+        "System.", "Mono.", "Microsoft.", "UnityEngine.", "UnityEditor.", "Unity.", "HarmonyLib.", "MonoMod.", "Steamworks.", "ES3",
+    ];
+
+    /// <summary>Engine types a mod may look up by reflection without it counting as reaching into the engine.</summary>
+    private static readonly string[] AllowedExternalPrefixes = ["UnityEngine.UI.", "TMPro.", "UnityEngine.EventSystems."];
+
+    private static readonly string[] TypeMemberLookups =
+    [
+        "GetMethod", "GetMethods", "GetField", "GetFields", "GetProperty", "GetProperties", "GetMember", "GetMembers",
+        "GetEvent", "GetEvents", "GetConstructor", "GetConstructors", "InvokeMember", "GetNestedType", "GetNestedTypes",
+    ];
+
+    private readonly IReadOnlyDictionary<string, List<Rule>> byDetector;
+    private readonly IReadOnlyList<Rule> callRules;
+    private readonly IReadOnlyList<Rule> stringRules;
+    private readonly MetadataReader reader;
+
+    public Detectors(RulePack rules, MetadataReader reader)
+    {
+        this.reader = reader;
+        byDetector = rules.Rules
+            .Where(r => r.Kind == RuleKind.Heuristic)
+            .GroupBy(r => r.Detector!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        callRules = rules.Rules.Where(r => r.Kind == RuleKind.Call).ToList();
+        stringRules = rules.Rules.Where(r => r.Kind == RuleKind.String).ToList();
+    }
+
+    public bool Has(string detector) => byDetector.ContainsKey(detector);
+
+    public bool HasStringWork => stringRules.Count > 0 || Has("opaque-string");
+
+    public bool NeedsBodyAnalysis => Has("calli") || Has("computed-reflection") || HasStringWork;
+
+    // ---------------------------------------------------------------- assembly level
+
+    public void AssemblyLevel(PEReader pe, List<RawHit> hits)
+    {
+        if (Has("opaque-resource") || Has("payload-resource")) ManifestResources(pe, hits);
+        if (Has("opaque-field-data") || Has("payload-resource")) FieldData(pe, hits);
+        if (Has("obfuscated-names")) ObfuscatedNames(hits);
+        if (Has("obfuscator-marker")) ObfuscatorMarkers(hits);
+        if (Has("bundled-framework")) BundledFramework(hits);
+    }
+
+    private void ManifestResources(PEReader pe, List<RawHit> hits)
+    {
+        foreach (var handle in reader.ManifestResources)
+        {
+            var resource = reader.GetManifestResource(handle);
+            if (!resource.Implementation.IsNil) continue;
+            var name = SafeString(resource.Name);
+            var data = ReadResource(pe, resource.Offset);
+            if (data is null || data.Length == 0) continue;
+            BlobFindings("resource:" + name, "ManifestResource:" + name, data, "opaque-resource", hits);
+        }
+    }
+
+    private void FieldData(PEReader pe, List<RawHit> hits)
+    {
+        foreach (var handle in reader.FieldDefinitions)
+        {
+            var field = reader.GetFieldDefinition(handle);
+            if (!field.Attributes.HasFlag(FieldAttributes.HasFieldRVA)) continue;
+            var rva = field.GetRelativeVirtualAddress();
+            if (rva == 0) continue;
+            var size = FieldDataSize(field);
+            if (size < OpaqueMinBytes) continue;
+
+            byte[]? data;
+            try
+            {
+                var block = pe.GetSectionData(rva);
+                if (block.Length < size) continue;
+                data = block.GetContent(0, size).ToArray();
+            }
+            catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException or InvalidOperationException)
+            {
+                continue;
+            }
+
+            var declaring = MetadataNames.TypeName(reader, field.GetDeclaringType());
+            var name = declaring + "." + SafeString(field.Name);
+            BlobFindings("field-data:" + name, "FieldDefinition:" + TokenHex(handle), data, "opaque-field-data", hits);
+        }
+    }
+
+    private int FieldDataSize(FieldDefinition field)
+    {
+        try
+        {
+            var blob = reader.GetBlobReader(field.Signature);
+            blob.ReadSignatureHeader();
+            if (blob.ReadSignatureTypeCode() != SignatureTypeCode.TypeHandle) return 0;
+            var type = blob.ReadTypeHandle();
+            if (type.Kind != HandleKind.TypeDefinition) return 0;
+            return reader.GetTypeDefinition((TypeDefinitionHandle)type).GetLayout().Size;
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException)
+        {
+            return 0;
+        }
+    }
+
+    private void BlobFindings(string target, string location, byte[] data, string opaqueDetector, List<RawHit> hits)
+    {
+        if (IsExecutableHeader(data) || ContainsAscii(data, "This program cannot be run in DOS mode"))
+        {
+            Emit("payload-resource", hits, target + " (embedded executable, " + data.Length + " bytes)", location);
+        }
+        else if (!IsKnownMedia(data) && data.Length >= OpaqueMinBytes)
+        {
+            if (data.Length > OpaqueMaxAnalyzedBytes)
+            {
+                Emit(opaqueDetector, hits, target + " (" + data.Length + " bytes, unknown format)", location);
+            }
+            else
+            {
+                var entropy = Entropy(data);
+                if (entropy > OpaqueEntropyBits)
+                {
+                    Emit(opaqueDetector, hits,
+                        target + " (" + data.Length + " bytes, entropy " + entropy.ToString("0.00", CultureInfo.InvariantCulture) + " bits/byte, unknown format)",
+                        location);
+                }
+            }
+        }
+    }
+
+    private static byte[]? ReadResource(PEReader pe, long offset)
+    {
+        try
+        {
+            var cor = pe.PEHeaders.CorHeader;
+            if (cor is null || cor.ResourcesDirectory.Size == 0) return null;
+            var block = pe.GetSectionData(cor.ResourcesDirectory.RelativeVirtualAddress);
+            if (block.Length == 0 || offset < 0 || offset + 4 > block.Length) return null;
+            var blob = block.GetReader();
+            blob.Offset = (int)offset;
+            var length = blob.ReadInt32();
+            if (length < 0 || length > blob.RemainingBytes) return null;
+            return blob.ReadBytes(length);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private void ObfuscatedNames(List<RawHit> hits)
+    {
+        var total = 0;
+        var suspicious = 0;
+        string? example = null;
+
+        void Consider(string name)
+        {
+            if (name.Length == 0 || name[0] is '<' or '.') return;
+            total++;
+            if (!HasUnreadableCharacters(name)) return;
+            suspicious++;
+            example ??= Printable(name);
+        }
+
+        foreach (var handle in reader.TypeDefinitions)
+        {
+            var type = reader.GetTypeDefinition(handle);
+            Consider(SafeString(type.Name));
+            var ns = SafeString(type.Namespace);
+            if (ns.Length > 0) Consider(ns);
+        }
+
+        foreach (var handle in reader.MethodDefinitions) Consider(SafeString(reader.GetMethodDefinition(handle).Name));
+        foreach (var handle in reader.FieldDefinitions) Consider(SafeString(reader.GetFieldDefinition(handle).Name));
+
+        if (total >= 10 && suspicious * 4 >= total)
+        {
+            Emit("obfuscated-names", hits,
+                suspicious + " of " + total + " type, method and field names contain control, private-use or invisible characters (for example " + example + ")",
+                "Module");
+        }
+    }
+
+    private static bool HasUnreadableCharacters(string name)
+    {
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (char.IsHighSurrogate(c) && i + 1 < name.Length && char.IsLowSurrogate(name[i + 1]))
+            {
+                i++;
+                continue;
+            }
+
+            switch (CharUnicodeInfo.GetUnicodeCategory(c))
+            {
+                case UnicodeCategory.Control:
+                case UnicodeCategory.Format:
+                case UnicodeCategory.PrivateUse:
+                case UnicodeCategory.Surrogate:
+                case UnicodeCategory.OtherNotAssigned:
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static string Printable(string name)
+    {
+        var sb = new StringBuilder();
+        foreach (var c in name.Take(24))
+        {
+            sb.Append(c < 0x20 || c > 0x7E ? "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture) : c.ToString());
+        }
+        return "\"" + sb + (name.Length > 24 ? "..." : "") + "\"";
+    }
+
+    private void ObfuscatorMarkers(List<RawHit> hits)
+    {
+        string? found = null;
+        foreach (var handle in reader.TypeDefinitions)
+        {
+            var type = reader.GetTypeDefinition(handle);
+            var name = SafeString(type.Name);
+            var ns = SafeString(type.Namespace);
+            if (IsMarker(ns, name)) { found = (ns.Length == 0 ? name : ns + "." + name) + " (type defined in the assembly)"; break; }
+        }
+
+        if (found is null)
+        {
+            foreach (var handle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition))
+            {
+                var attribute = reader.GetCustomAttribute(handle);
+                var (ns, name) = AttributeTypeName(attribute.Constructor);
+                if (IsMarker(ns, name)) { found = (ns.Length == 0 ? name : ns + "." + name) + " (assembly attribute)"; break; }
+            }
+        }
+
+        if (found is not null) Emit("obfuscator-marker", hits, "obfuscator marker " + found, "Assembly");
+    }
+
+    private static bool IsMarker(string ns, string name)
+    {
+        if (ObfuscatorMarkerTypes.Contains(name, StringComparer.Ordinal)) return true;
+        if (name == "PoweredByAttribute" && ns.StartsWith("SmartAssembly", StringComparison.Ordinal)) return true;
+        var full = ns.Length == 0 ? name : ns + "." + name;
+        return ObfuscatorMarkerNamespaces.Any(p => full.StartsWith(p, StringComparison.Ordinal));
+    }
+
+    private (string Namespace, string Name) AttributeTypeName(EntityHandle constructor)
+    {
+        try
+        {
+            EntityHandle parent = constructor.Kind switch
+            {
+                HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)constructor).Parent,
+                HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)constructor).GetDeclaringType(),
+                _ => default,
+            };
+
+            return parent.Kind switch
+            {
+                HandleKind.TypeReference => (SafeString(reader.GetTypeReference((TypeReferenceHandle)parent).Namespace),
+                    SafeString(reader.GetTypeReference((TypeReferenceHandle)parent).Name)),
+                HandleKind.TypeDefinition => (SafeString(reader.GetTypeDefinition((TypeDefinitionHandle)parent).Namespace),
+                    SafeString(reader.GetTypeDefinition((TypeDefinitionHandle)parent).Name)),
+                _ => ("", ""),
+            };
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException)
+        {
+            return ("", "");
+        }
+    }
+
+    private void BundledFramework(List<RawHit> hits)
+    {
+        var count = 0;
+        string? example = null;
+        foreach (var handle in reader.TypeDefinitions)
+        {
+            var type = reader.GetTypeDefinition(handle);
+            var ns = SafeString(type.Namespace);
+            if (!BundledFrameworkNamespaces.Any(p => ns == p || ns.StartsWith(p + ".", StringComparison.Ordinal))) continue;
+            count++;
+            example ??= ns + "." + SafeString(type.Name);
+        }
+
+        var assembly = reader.IsAssembly ? SafeString(reader.GetAssemblyDefinition().Name) : "";
+        var named = BundledFrameworkAssemblies.Any(p => assembly == p || assembly.StartsWith(p, StringComparison.Ordinal));
+        if (named) Emit("bundled-framework", hits, "assembly name " + assembly, "Assembly");
+        if (count > 0) Emit("bundled-framework", hits, "framework type compiled into the mod: " + example + " (" + count + " types)", "Module");
+    }
+
+    // ---------------------------------------------------------------- method level
+
+    public void UndecodableMethod(MethodInfoRef method, List<RawHit> hits)
+    {
+        Emit("undecodable-method", hits, "method body cannot be decoded", method.Token, method);
+    }
+
+    public void PointerSignature(MethodDefinition definition, MethodInfoRef method, List<RawHit> hits)
+    {
+        if (!Has("pointer-signature")) return;
+        string? where = null;
+        try
+        {
+            var signature = definition.DecodeSignature(MetadataNames.Instance, null);
+            if (IsPointer(signature.ReturnType) || signature.ParameterTypes.Any(IsPointer)) where = "pointer in signature";
+            if (where is null && definition.RelativeVirtualAddress != 0 && method.LocalSignature is { IsNil: false } local)
+            {
+                var locals = reader.GetStandaloneSignature(local).DecodeLocalSignature(MetadataNames.Instance, null);
+                if (locals.Any(IsPointer)) where = "pointer local";
+            }
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException)
+        {
+            return;
+        }
+
+        if (where is not null) Emit("pointer-signature", hits, where, method.Token, method);
+    }
+
+    public void PointerFields(List<RawHit> hits)
+    {
+        if (!Has("pointer-signature")) return;
+        foreach (var handle in reader.FieldDefinitions)
+        {
+            var field = reader.GetFieldDefinition(handle);
+            try
+            {
+                if (!IsPointer(field.DecodeSignature(MetadataNames.Instance, null))) continue;
+            }
+            catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException)
+            {
+                continue;
+            }
+            Emit("pointer-signature", hits,
+                "pointer field " + MetadataNames.TypeName(reader, field.GetDeclaringType()) + "." + SafeString(field.Name),
+                "FieldDefinition:" + TokenHex(handle));
+        }
+    }
+
+    private static bool IsPointer(string type) => type.EndsWith('*') || type.Contains("fnptr", StringComparison.Ordinal);
+
+    /// <summary>Instruction-level work for one decoded body: calli, string literals, reflection the Scanner cannot follow.</summary>
+    public void Body(BodyAnalysis body, MethodInfoRef method, List<RawHit> hits)
+    {
+        var instructions = body.Instructions;
+        for (var i = 0; i < instructions.Count; i++)
+        {
+            var ins = instructions[i];
+            switch (ins.Code)
+            {
+                case 0x29:
+                    if (Has("calli")) Emit("calli", hits, "calli (indirect call through a function pointer)", method.Token, method, ins.Offset);
+                    break;
+                case 0x72:
+                    Literal(body, ins, method, hits);
+                    break;
+                case 0x28 or 0x6F:
+                    if (Has("computed-reflection")) Reflection(body, i, method, hits);
+                    break;
+            }
+        }
+    }
+
+    private void Literal(BodyAnalysis body, IlWalker.Instruction ins, MethodInfoRef method, List<RawHit> hits)
+    {
+        string value;
+        try
+        {
+            value = body.UserString(ins);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException)
+        {
+            return;
+        }
+
+        if (value.Length == 0) return;
+        var lower = value.ToLowerInvariant();
+        foreach (var rule in stringRules)
+        {
+            var pattern = rule.Patterns.FirstOrDefault(p => lower.Contains(p, StringComparison.Ordinal));
+            if (pattern is null) continue;
+            hits.Add(new RawHit
+            {
+                Rule = rule,
+                DeclaringType = method.DeclaringType,
+                MethodName = method.Name,
+                MethodSignature = method.Signature,
+                MethodToken = method.Token,
+                IlOffset = ins.Offset,
+                MatchedTarget = "\"" + Truncate(value, 60) + "\"",
+            });
+        }
+
+        if (Has("opaque-string") && value.Length >= OpaqueStringChars && IsBase64Alphabet(value))
+            Emit("opaque-string", hits, value.Length + "-character base64 constant", method.Token, method, ins.Offset);
+    }
+
+    // ---------------------------------------------------------------- reflection
+
+    private void Reflection(BodyAnalysis body, int index, MethodInfoRef method, List<RawHit> hits)
+    {
+        var ins = body.Instructions[index];
+        var call = CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(ins.Operand));
+        if (call is null) return;
+
+        var parameterCount = call.Parameters.Count;
+        var firstIsString = parameterCount > 0 && call.Parameters[0] == "System.String";
+        var firstIsType = parameterCount > 0 && call.Parameters[0] == "System.Type";
+        var label = ShortName(call.TypeName) + "." + call.MethodName;
+
+        switch (call.TypeName)
+        {
+            case "System.Type" when call.MethodName == "GetType" && firstIsString && !call.HasThis:
+                ClassifyNameArgument(body, index, 0, parameterCount, label, member: null, method, hits);
+                return;
+            case "System.Reflection.Assembly" when call.HasThis && call.MethodName == "GetType" && firstIsString:
+                ClassifyNameArgument(body, index, 1, parameterCount + 1, label, member: null, method, hits);
+                return;
+            case "HarmonyLib.AccessTools" when call.MethodName == "TypeByName" && parameterCount == 1 && firstIsString:
+                ClassifyNameArgument(body, index, 0, 1, label, member: null, method, hits);
+                return;
+            case "System.Type" when call.HasThis && TypeMemberLookups.Contains(call.MethodName, StringComparer.Ordinal):
+            {
+                var member = call.MethodName == "GetConstructor" ? ".ctor" : StringArgument(body, index, 1, parameterCount + 1, firstIsString);
+                ClassifyReceiver(body, body.FindProducer(index, 0, parameterCount + 1), label, member, method, hits);
+                return;
+            }
+            case "System.Reflection.Assembly" when call.HasThis && call.MethodName is "GetTypes" or "GetExportedTypes" or "CreateInstance":
+                ClassifyAssemblyReceiver(body, index, parameterCount, label, method, hits);
+                return;
+            case "HarmonyLib.AccessTools" or "HarmonyLib.Traverse" when !call.HasThis && parameterCount > 0:
+            {
+                if (firstIsString)
+                {
+                    var literal = LiteralAt(body, body.FindProducer(index, 0, parameterCount));
+                    if (literal is null) Report("computed-reflection", hits, label + " with a computed name", method, body, index);
+                    else ClassifyLiteralTypeName(literal, label, member: null, method, hits, ins.Offset);
+                }
+                else if (firstIsType)
+                {
+                    var member = call.MethodName is "Constructor" or "DeclaredConstructor"
+                        ? ".ctor"
+                        : StringArgument(body, index, 1, parameterCount, parameterCount > 1 && call.Parameters[1] == "System.String");
+                    ClassifyReceiver(body, body.FindProducer(index, 0, parameterCount), label, member, method, hits);
+                }
+                return;
+            }
+        }
+    }
+
+    private string? StringArgument(BodyAnalysis body, int index, int argIndex, int total, bool isString)
+    {
+        if (!isString) return null;
+        return LiteralAt(body, body.FindProducer(index, argIndex, total));
+    }
+
+    private string? LiteralAt(BodyAnalysis body, int producer)
+    {
+        producer = body.ResolveThroughLocals(producer);
+        if (producer < 0 || !BodyAnalysis.IsLdstr(body.Instructions[producer])) return null;
+        try
+        {
+            return body.UserString(body.Instructions[producer]);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    private void ClassifyNameArgument(BodyAnalysis body, int index, int argIndex, int total, string label, string? member, MethodInfoRef method, List<RawHit> hits)
+    {
+        var literal = LiteralAt(body, body.FindProducer(index, argIndex, total));
+        var offset = body.Instructions[index].Offset;
+        if (literal is null) Report("computed-reflection", hits, label + " with a computed name", method, body, index);
+        else ClassifyLiteralTypeName(literal, label, member, method, hits, offset);
+    }
+
+    private void ClassifyReceiver(BodyAnalysis body, int producer, string label, string? member, MethodInfoRef method, List<RawHit> hits)
+    {
+        var offset = body.Instructions[Math.Max(0, Math.Min(body.Instructions.Count - 1, producer < 0 ? body.Instructions.Count - 1 : producer))].Offset;
+        var index = producer;
+        producer = body.ResolveThroughLocals(producer);
+        if (producer < 0)
+        {
+            ReportAt("computed-reflection", hits, label + " on a computed type", method, callOffset: CallOffsetNear(body, index));
+            return;
+        }
+
+        var typeName = TypeofTarget(body, producer, out var isExternal);
+        if (typeName is not null)
+        {
+            if (isExternal) ReflectExternal(typeName, label, member, method, hits, CallOffsetNear(body, producer));
+            return;
+        }
+
+        var ins = body.Instructions[producer];
+        if (ins.Code is 0x28 or 0x6F && CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(ins.Operand)) is { } source)
+        {
+            string? literal = null;
+            var shape = body.CallShape(ins.Operand);
+            if (source.TypeName == "System.Type" && source.MethodName == "GetType" && source.Parameters.Count > 0 && source.Parameters[0] == "System.String" && !source.HasThis)
+                literal = LiteralAt(body, body.FindProducer(producer, 0, source.Parameters.Count));
+            else if (source.TypeName == "System.Reflection.Assembly" && source.MethodName == "GetType" && source.HasThis && source.Parameters.Count > 0 && source.Parameters[0] == "System.String")
+                literal = LiteralAt(body, body.FindProducer(producer, 1, source.Parameters.Count + 1));
+            else if (source.TypeName == "HarmonyLib.AccessTools" && source.MethodName == "TypeByName" && source.Parameters.Count == 1)
+                literal = LiteralAt(body, body.FindProducer(producer, 0, 1));
+            _ = shape;
+            if (literal is not null)
+            {
+                ClassifyLiteralTypeName(literal, label, member, method, hits, ins.Offset);
+                return;
+            }
+        }
+
+        _ = offset;
+        ReportAt("computed-reflection", hits, label + " on a computed type", method, callOffset: CallOffsetNear(body, producer));
+    }
+
+    private static int CallOffsetNear(BodyAnalysis body, int index) =>
+        body.Instructions[Math.Clamp(index, 0, body.Instructions.Count - 1)].Offset;
+
+    private void ClassifyAssemblyReceiver(BodyAnalysis body, int index, int parameterCount, string label, MethodInfoRef method, List<RawHit> hits)
+    {
+        var producer = body.ResolveThroughLocals(body.FindProducer(index, 0, parameterCount + 1));
+        if (producer >= 0 && body.Instructions[producer].Code is 0x28 or 0x6F)
+        {
+            var source = CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(body.Instructions[producer].Operand));
+            if (source is { TypeName: "System.Reflection.Assembly", MethodName: "GetExecutingAssembly" or "GetCallingAssembly" }) return;
+            if (source is { TypeName: "System.Type", MethodName: "get_Assembly" })
+            {
+                var typeProducer = body.FindProducer(producer, 0, 1);
+                var typeName = typeProducer < 0 ? null : TypeofTarget(body, typeProducer, out var external);
+                if (typeName is not null)
+                {
+                    if (typeProducer >= 0 && IsExternalTypeName(typeName)) ReflectExternal(typeName, label, null, method, hits, body.Instructions[index].Offset);
+                    return;
+                }
+            }
+        }
+
+        ReportAt("computed-reflection", hits, label + " on a computed assembly", method, callOffset: body.Instructions[index].Offset);
+    }
+
+    /// <summary>The type named by a <c>typeof(X)</c> that ends at <paramref name="producer"/>, or null when it is not one.</summary>
+    private string? TypeofTarget(BodyAnalysis body, int producer, out bool isExternal)
+    {
+        isExternal = false;
+        producer = body.ResolveThroughLocals(producer);
+        if (producer < 0) return null;
+        var ins = body.Instructions[producer];
+        if (ins.Code is not (0x28 or 0x6F)) return null;
+        var call = CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(ins.Operand));
+        if (call is not { TypeName: "System.Type", MethodName: "GetTypeFromHandle" }) return null;
+        var load = body.FindProducer(producer, 0, 1);
+        if (load < 0 || body.Instructions[load].Code != 0xD0) return null;
+
+        var handle = MetadataTokens.EntityHandle(body.Instructions[load].Operand);
+        try
+        {
+            switch (handle.Kind)
+            {
+                case HandleKind.TypeDefinition:
+                    return MetadataNames.TypeName(reader, handle);
+                case HandleKind.TypeReference:
+                case HandleKind.TypeSpecification:
+                {
+                    var name = RulePack.NormalizeTypeName(MetadataNames.TypeName(reader, handle));
+                    var assembly = MetadataNames.AssemblyOf(reader, handle);
+                    isExternal = IsExternalScope(assembly, name);
+                    return name;
+                }
+                default:
+                    return null;
+            }
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsExternalScope(string assembly, string typeName)
+    {
+        if (!typeName.Contains('.') && typeName.StartsWith("ES3", StringComparison.Ordinal)) return true;
+        var scope = assembly.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? assembly[..^4] : assembly;
+        if (scope is "Assembly-CSharp" or "Assembly-CSharp-firstpass" or "<self>" or "<unknown>" or "<module>") return false;
+        return ExternalScopePrefixes.Any(p => scope.StartsWith(p, StringComparison.Ordinal));
+    }
+
+    private static bool IsExternalTypeName(string typeName) =>
+        ExternalNamePrefixes.Any(p => typeName.StartsWith(p, StringComparison.Ordinal));
+
+    private void ClassifyLiteralTypeName(string literal, string label, string? member, MethodInfoRef method, List<RawHit> hits, int offset)
+    {
+        var typeName = literal.Split(':')[0].Split(',')[0].Trim();
+        if (member is null && literal.Contains(':')) member = literal[(literal.IndexOf(':') + 1)..].Split(',')[0].Trim();
+        if (AllowedExternalPrefixes.Any(p => typeName.StartsWith(p, StringComparison.Ordinal))) return;
+        if (!IsExternalTypeName(typeName)) return;
+        ReflectExternal(typeName, label, string.IsNullOrEmpty(member) ? null : member, method, hits, offset);
+    }
+
+    /// <summary>
+    /// Reflection that reaches an engine, runtime or patch-library type. The lookup itself is reported, and so
+    /// is every call rule the named member would match if it were called directly.
+    /// </summary>
+    private void ReflectExternal(string typeName, string label, string? member, MethodInfoRef method, List<RawHit> hits, int offset)
+    {
+        if (AllowedExternalPrefixes.Any(p => typeName.StartsWith(p, StringComparison.Ordinal))) return;
+        var target = label + " on " + typeName + (member is null ? "" : "." + member);
+        var seen = false;
+        foreach (var rule in callRules)
+        {
+            var asCall = new CallTarget("<reflection>", RulePack.NormalizeTypeName(typeName), member ?? "", Array.Empty<string>(), false);
+            if (member is null)
+            {
+                // Without a member name any rule for the type could apply; report only rules without a method filter.
+                if (!rule.Matches.Any(m => m.Methods is not { Count: > 0 } && m.MethodPrefixes is not { Count: > 0 } && m.Argument is null
+                    && CallMatching.Matches(new Rule { Id = rule.Id, Category = rule.Category, ExplanationKey = rule.ExplanationKey, Kind = rule.Kind, Matches = [m] }, asCall, null)))
+                    continue;
+            }
+            else if (!CallMatching.Matches(rule, asCall, null))
+            {
+                continue;
+            }
+
+            seen = true;
+            hits.Add(new RawHit
+            {
+                Rule = rule,
+                DeclaringType = method.DeclaringType,
+                MethodName = method.Name,
+                MethodSignature = method.Signature,
+                MethodToken = method.Token,
+                IlOffset = offset,
+                MatchedTarget = target,
+            });
+        }
+
+        _ = seen;
+        if (byDetector.TryGetValue("computed-reflection", out var rules))
+        {
+            foreach (var rule in rules)
+            {
+                hits.Add(new RawHit
+                {
+                    Rule = rule,
+                    DeclaringType = method.DeclaringType,
+                    MethodName = method.Name,
+                    MethodSignature = method.Signature,
+                    MethodToken = method.Token,
+                    IlOffset = offset,
+                    MatchedTarget = target,
+                });
+            }
+        }
+    }
+
+    private void Report(string detector, List<RawHit> hits, string target, MethodInfoRef method, BodyAnalysis body, int index) =>
+        ReportAt(detector, hits, target, method, body.Instructions[index].Offset);
+
+    private void ReportAt(string detector, List<RawHit> hits, string target, MethodInfoRef method, int callOffset) =>
+        Emit(detector, hits, target, method.Token, method, callOffset);
+
+    // ---------------------------------------------------------------- emit and helpers
+
+    private void Emit(string detector, List<RawHit> hits, string target, string metadataLocation, MethodInfoRef? method = null, int? ilOffset = null)
+    {
+        if (!byDetector.TryGetValue(detector, out var rules)) return;
+        foreach (var rule in rules)
+        {
+            hits.Add(new RawHit
+            {
+                Rule = rule,
+                DeclaringType = method?.DeclaringType ?? "",
+                MethodName = method?.Name ?? "",
+                MethodSignature = method?.Signature ?? "",
+                MethodToken = method?.Token ?? "",
+                IlOffset = ilOffset,
+                MatchedTarget = target,
+                MetadataLocation = method is null || ilOffset is null ? metadataLocation : null,
+            });
+        }
+    }
+
+    private string SafeString(StringHandle handle)
+    {
+        try
+        {
+            return reader.GetString(handle);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException)
+        {
+            return "";
+        }
+    }
+
+    private static string ShortName(string typeName)
+    {
+        var dot = typeName.LastIndexOf('.');
+        return dot < 0 ? typeName : typeName[(dot + 1)..];
+    }
+
+    private static string TokenHex(EntityHandle handle) => AssemblyInspector.TokenHex(handle);
+
+    private static string Truncate(string s, int max) => s.Length > max ? s[..max] + "..." : s;
+
+    private static bool IsBase64Alphabet(string s)
+    {
+        foreach (var c in s)
+        {
+            if (!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '+' or '/' or '=' or '\n' or '\r')) return false;
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- blob classification (ported from the game loader)
+
+    internal static bool StartsWith(byte[] data, string ascii)
+    {
+        if (data.Length < ascii.Length) return false;
+        for (var i = 0; i < ascii.Length; i++)
+        {
+            if (data[i] != (byte)ascii[i]) return false;
+        }
+        return true;
+    }
+
+    internal static bool ContainsAscii(byte[] data, string ascii)
+    {
+        var needle = Encoding.ASCII.GetBytes(ascii);
+        return data.AsSpan().IndexOf(needle) >= 0;
+    }
+
+    internal static bool IsExecutableHeader(byte[] d)
+    {
+        if (StartsWith(d, "MZ") || StartsWith(d, "\u007fELF") || StartsWith(d, "#!")) return true;
+        if (d.Length >= 4)
+        {
+            var magic = (uint)(d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24));
+            // Mach-O (32/64 bit, both byte orders) and fat binaries.
+            if (magic is 0xFEEDFACEu or 0xFEEDFACFu or 0xCEFAEDFEu or 0xCFFAEDFEu or 0xBEBAFECAu) return true;
+        }
+        return false;
+    }
+
+    internal static bool IsKnownMedia(byte[] d)
+    {
+        if (StartsWith(d, "\u0089PNG")) return true;
+        if (StartsWith(d, "BSJB") || StartsWith(d, "Microsoft C/C++ MSF 7.00")) return true;
+        if (StartsWith(d, "\0\u0001\0\0") || StartsWith(d, "OTTO") || StartsWith(d, "true") || StartsWith(d, "wOFF") || StartsWith(d, "wOF2")) return true;
+        if (StartsWith(d, "UnityFS")) return true;
+        if (StartsWith(d, "fLaC") || (d.Length > 8 && d[4] == 102 && d[5] == 116 && d[6] == 121 && d[7] == 112)) return true;
+        if (d.Length > 4 && d[0] == 26 && d[1] == 69 && d[2] == 223 && d[3] == 163) return true;
+        if (d.Length > 2 && ((d[0] == 0xFF && d[1] == 0xFE) || (d[0] == 0xFE && d[1] == 0xFF))) return true;
+        if (d.Length > 3 && d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF) return true;
+        if (StartsWith(d, "GIF8") || StartsWith(d, "BM") || StartsWith(d, "OggS") || StartsWith(d, "RIFF")) return true;
+        if (StartsWith(d, "ID3") || (d.Length > 2 && d[0] == 0xFF && (d[1] & 0xE0) == 0xE0)) return true;
+        // .NET resources (.resources) magic 0xBEEFCACE.
+        if (d.Length > 4 && d[0] == 0xCE && d[1] == 0xCA && d[2] == 0xEF && d[3] == 0xBE) return true;
+        if (StartsWith(d, "<?xml") || StartsWith(d, "{") || StartsWith(d, "[") || StartsWith(d, "<") || (d.Length > 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF))
+            return MostlyPrintable(d);
+        return false;
+    }
+
+    internal static bool MostlyPrintable(byte[] d, int max = 256)
+    {
+        var count = Math.Min(d.Length, max);
+        if (count == 0) return false;
+        var printable = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var b = d[i];
+            if ((b >= 32 && b < 127) || b is 10 or 13 or 9 || b >= 128) printable++;
+        }
+        return printable >= count * 0.95;
+    }
+
+    internal static double Entropy(byte[] data)
+    {
+        var histogram = new int[256];
+        foreach (var b in data) histogram[b]++;
+        var entropy = 0.0;
+        foreach (var count in histogram)
+        {
+            if (count == 0) continue;
+            var p = (double)count / data.Length;
+            entropy -= p * Math.Log2(p);
+        }
+        return entropy;
+    }
+}
+
+/// <summary>The method a body-level hit is attributed to.</summary>
+internal sealed record MethodInfoRef(string DeclaringType, string Name, string Signature, string Token, StandaloneSignatureHandle LocalSignature);

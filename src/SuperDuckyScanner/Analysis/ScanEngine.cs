@@ -102,6 +102,19 @@ public static class ScanEngine
                     reasons.Add(new ReasonEntry { Code = "method-il-undecodable", Path = targetPath, Detail = token });
                 }
 
+                // Obfuscation, packed payloads and undecodable code mean the Scanner cannot see everything this
+                // assembly can do: say so in coverage as well as in the findings.
+                var obfuscation = inspection.Hits
+                    .Where(h => h.Rule.Category == "obfuscation")
+                    .Select(h => h.Rule.Id)
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(id => id, StringComparer.Ordinal)
+                    .ToList();
+                if (obfuscation.Count > 0)
+                {
+                    reasons.Add(new ReasonEntry { Code = "obfuscation-suspected", Path = targetPath, Detail = string.Join(",", obfuscation) });
+                }
+
                 if (inspection.AssemblyName is { } name)
                     targetNames[name] = targetNames.GetValueOrDefault(name) + 1;
                 targetReferences.Add((targetPath, inspection.AssemblyName, inspection.AssemblyReferences));
@@ -311,6 +324,8 @@ public static class ScanEngine
                 MatchedTarget = hit.MatchedTarget,
                 MetadataLocation = hit.MetadataLocation,
                 CapabilityComparison = Compare(rules, report.GameId, hit.Rule.Id, declaredKnown, declared),
+                Severity = hit.Rule.Severity,
+                GameVerdict = hit.Rule.GameVerdicts.GetValueOrDefault(report.GameId),
             };
         })
         .OrderBy(f => f.Assembly, StringComparer.Ordinal)

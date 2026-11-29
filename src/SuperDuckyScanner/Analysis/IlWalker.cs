@@ -16,8 +16,34 @@ internal static class IlWalker
     /// <summary>A call-family instruction. Offset is the instruction's first byte within the body.</summary>
     public readonly record struct MethodReference(int Offset, int Token, bool IsDelegateLoad);
 
+    /// <summary>
+    /// One decoded instruction. Code is the one-byte opcode, or 0xFE00 | second byte for two-byte opcodes.
+    /// Operand holds a 4-byte operand (a metadata token, an int32 constant or a branch displacement) or a
+    /// 1-byte operand (sign-extended for ldc.i4.s and short branches); it is 0 for other operands.
+    /// Target is the absolute offset a branch or leave jumps to, and -1 otherwise.
+    /// </summary>
+    public readonly record struct Instruction(int Offset, int Size, int Code, int Operand, int Target);
+
     /// <summary>Returns false when the body contains an instruction this walker cannot size.</summary>
     public static bool TryCollectMethodReferences(byte[] il, List<MethodReference> references)
+    {
+        var body = new List<Instruction>();
+        if (!TryDecode(il, body, new HashSet<int>())) return false;
+
+        foreach (var ins in body)
+        {
+            var isCall = ins.Code is 0x27 or 0x28 or 0x6F or 0x73 or 0xFE06 or 0xFE07;
+            if (isCall) references.Add(new MethodReference(ins.Offset, ins.Operand, ins.Code is 0xFE06 or 0xFE07));
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Decodes a whole body. Returns false when an instruction cannot be sized; the lists then hold a partial
+    /// result that the caller must not trust.
+    /// </summary>
+    public static bool TryDecode(byte[] il, List<Instruction> instructions, HashSet<int> branchTargets)
     {
         var i = 0;
         while (i < il.Length)
@@ -47,21 +73,47 @@ internal static class IlWalker
             }
 
             i += headerLength;
-            if (operandSize == Switch)
+            var isSwitch = operandSize == Switch;
+            var switchCount = 0;
+            if (isSwitch)
             {
                 if (i + 4 > il.Length) return false;
                 var count = (long)BitConverter.ToUInt32(il, i);
+                if (count > il.Length) return false;
+                switchCount = (int)count;
                 operandSize = checked((int)(4 + 4 * count));
             }
 
             if (operandSize < 0 || i + operandSize > il.Length) return false;
 
-            var isCall = code is 0x27 or 0x28 or 0x6F or 0x73 or 0xFE06 or 0xFE07;
-            if (isCall && operandSize == 4)
+            var operand = 0;
+            var target = -1;
+            var size = headerLength + operandSize;
+            if (operandSize == 4 && !isSwitch)
             {
-                references.Add(new MethodReference(start, BitConverter.ToInt32(il, i), code is 0xFE06 or 0xFE07));
+                operand = BitConverter.ToInt32(il, i);
+                if (code is >= 0x38 and <= 0x44 or 0xDD) target = start + size + operand;
+            }
+            else if (operandSize == 2 && !isSwitch)
+            {
+                operand = BitConverter.ToUInt16(il, i);
+            }
+            else if (operandSize == 1)
+            {
+                operand = code is 0x1F or (>= 0x2B and <= 0x37) or 0xDE ? (sbyte)il[i] : il[i];
+                if (code is >= 0x2B and <= 0x37 or 0xDE) target = start + size + operand;
+            }
+            else if (isSwitch)
+            {
+                var after = start + size;
+                for (var k = 0; k < switchCount; k++)
+                {
+                    branchTargets.Add(after + BitConverter.ToInt32(il, i + 4 + 4 * k));
+                }
             }
 
+            if (target >= 0) branchTargets.Add(target);
+            instructions.Add(new Instruction(start, size, code, operand, target));
             i += operandSize;
         }
 

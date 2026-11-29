@@ -9,14 +9,43 @@ public enum RuleKind
     Call,
     /// <summary>A P/Invoke declaration (ImplMap import), matched on the declaration with no IL body.</summary>
     PInvoke,
+    /// <summary>A string literal (ldstr) that contains one of the rule's patterns, compared case-insensitively.</summary>
+    String,
+    /// <summary>A structural check implemented by the Scanner and selected by the rule's detector name.</summary>
+    Heuristic,
+}
+
+/// <summary>How a call's first string argument is judged. Only a literal the Scanner can see is "literal".</summary>
+public sealed class ArgumentCondition
+{
+    /// <summary>literalPrefix: the argument is a string literal starting with one of the prefixes. otherwise: it is not.</summary>
+    public required string Mode { get; init; }
+    public required IReadOnlyList<string> Prefixes { get; init; }
 }
 
 /// <summary>One target a rule matches. A null list means "any".</summary>
 public sealed class RuleMatch
 {
-    /// <summary>Full type name with generic arity and arguments removed; nested types use '/'.</summary>
+    /// <summary>Full type name with generic arity and arguments removed; nested types use '/'. Empty when TypePrefixes is used.</summary>
     public required string TypeName { get; init; }
+    /// <summary>Namespace or type-name prefixes; a call matches when its type name starts with one.</summary>
+    public IReadOnlyList<string>? TypePrefixes { get; init; }
+    /// <summary>Type names that never match, even when a prefix does.</summary>
+    public IReadOnlyList<string>? ExcludeTypes { get; init; }
+    /// <summary>Type-name suffixes that never match (for example "_t", the Steamworks value types).</summary>
+    public IReadOnlyList<string>? ExcludeTypeSuffixes { get; init; }
+    /// <summary>Type-name prefixes that never match (for example the "System.Net.Mime." namespace).</summary>
+    public IReadOnlyList<string>? ExcludeTypePrefixes { get; init; }
     public IReadOnlyList<string>? Methods { get; init; }
+    /// <summary>Method-name prefixes; a call matches when its method name starts with one.</summary>
+    public IReadOnlyList<string>? MethodPrefixes { get; init; }
+    /// <summary>Method names that never match.</summary>
+    public IReadOnlyList<string>? ExcludeMethods { get; init; }
+    /// <summary>Normalized type name the call's first parameter must have, for example System.String.</summary>
+    public string? FirstParameter { get; init; }
+    public ArgumentCondition? Argument { get; init; }
+    /// <summary>Substrings (case-insensitive) a P/Invoke module name may contain.</summary>
+    public IReadOnlyList<string>? ModuleContains { get; init; }
     public IReadOnlyList<string>? Assemblies { get; init; }
     /// <summary>Overload parameter lists, each a list of normalized type names. One must equal the call's list.</summary>
     public IReadOnlyList<IReadOnlyList<string>>? Parameters { get; init; }
@@ -31,6 +60,16 @@ public sealed class Rule
     public required string ExplanationKey { get; init; }
     public required RuleKind Kind { get; init; }
     public required IReadOnlyList<RuleMatch> Matches { get; init; }
+    /// <summary>notice | warning | critical, or null when the pack does not grade the rule.</summary>
+    public string? Severity { get; init; }
+    /// <summary>Rule IDs that win when they match the same instruction; this rule's hit is then dropped.</summary>
+    public IReadOnlyList<string> SuppressedBy { get; init; } = Array.Empty<string>();
+    /// <summary>gameId -> what that game's own loader does with the evidence: refused | retiring.</summary>
+    public IReadOnlyDictionary<string, string> GameVerdicts { get; init; } = new Dictionary<string, string>();
+    /// <summary>Name of the built-in structural check, for heuristic rules.</summary>
+    public string? Detector { get; init; }
+    /// <summary>Lower-cased substrings, for string rules.</summary>
+    public IReadOnlyList<string> Patterns { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -42,6 +81,25 @@ public sealed class RulePack
     public static readonly IReadOnlySet<string> KnownCategories = new HashSet<string>(StringComparer.Ordinal)
     {
         "files", "network", "process", "dynamic-code", "native", "reflection-external", "steam",
+        "steam-auth", "threads", "obfuscation", "payload", "credential-access",
+    };
+
+    public static readonly IReadOnlySet<string> KnownSeverities = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "notice", "warning", "critical",
+    };
+
+    public static readonly IReadOnlySet<string> KnownGameVerdicts = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "refused", "retiring",
+    };
+
+    /// <summary>Structural checks the Scanner implements. A heuristic rule names one of them.</summary>
+    public static readonly IReadOnlySet<string> KnownDetectors = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "undecodable-method", "opaque-resource", "payload-resource", "opaque-field-data", "opaque-string",
+        "obfuscated-names", "obfuscator-marker", "bundled-framework", "calli", "pointer-signature",
+        "computed-reflection",
     };
 
     private static readonly Regex IdPattern = new(@"^SD-[A-Z]+-\d{3}$", RegexOptions.CultureInvariant);
@@ -88,12 +146,43 @@ public sealed class RulePack
             {
                 "call" => RuleKind.Call,
                 "pinvoke" => RuleKind.PInvoke,
+                "string" => RuleKind.String,
+                "heuristic" => RuleKind.Heuristic,
                 _ => throw new RulePackException($"rule {raw.Id} has an unknown kind {raw.Kind}"),
             };
 
             var matches = (raw.Match ?? new List<MatchFile>()).Select(m => ToMatch(raw.Id, kind, m)).ToList();
             if (kind == RuleKind.Call && matches.Count == 0)
                 throw new RulePackException($"call rule {raw.Id} has no match");
+            if (kind is RuleKind.String or RuleKind.Heuristic && matches.Count > 0)
+                throw new RulePackException($"{raw.Kind} rule {raw.Id} must not have a match");
+
+            if (raw.Severity is not null && !KnownSeverities.Contains(raw.Severity))
+                throw new RulePackException($"rule {raw.Id} has an unknown severity {raw.Severity}");
+
+            var verdicts = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (gameId, verdict) in raw.GameVerdicts ?? new Dictionary<string, string>())
+            {
+                if (!KnownGameVerdicts.Contains(verdict))
+                    throw new RulePackException($"rule {raw.Id} has an unknown game verdict {verdict} for {gameId}");
+                verdicts[gameId] = verdict;
+            }
+
+            if (kind == RuleKind.Heuristic)
+            {
+                if (raw.Detector is null || !KnownDetectors.Contains(raw.Detector))
+                    throw new RulePackException($"heuristic rule {raw.Id} names an unknown detector {raw.Detector}");
+            }
+            else if (raw.Detector is not null)
+            {
+                throw new RulePackException($"rule {raw.Id} names a detector but is not a heuristic rule");
+            }
+
+            var patterns = (raw.Patterns ?? new List<string>()).Select(p => p.ToLowerInvariant()).ToList();
+            if (kind == RuleKind.String && patterns.Count == 0)
+                throw new RulePackException($"string rule {raw.Id} has no patterns");
+            if (kind != RuleKind.String && patterns.Count > 0)
+                throw new RulePackException($"rule {raw.Id} has patterns but is not a string rule");
 
             rules.Add(new Rule
             {
@@ -102,8 +191,22 @@ public sealed class RulePack
                 ExplanationKey = raw.ExplanationKey,
                 Kind = kind,
                 Matches = matches,
+                Severity = raw.Severity,
+                SuppressedBy = raw.SuppressedBy ?? new List<string>(),
+                GameVerdicts = verdicts,
+                Detector = raw.Detector,
+                Patterns = patterns,
             });
         }
+
+        foreach (var rule in rules)
+        {
+            foreach (var other in rule.SuppressedBy)
+            {
+                if (!ids.Contains(other)) throw new RulePackException($"rule {rule.Id} is suppressed by unknown rule {other}");
+            }
+        }
+
 
         var mappings = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         foreach (var (gameId, perRule) in file.CapabilityMappings ?? new Dictionary<string, Dictionary<string, string>>())
@@ -137,20 +240,41 @@ public sealed class RulePack
 
     private static RuleMatch ToMatch(string ruleId, RuleKind kind, MatchFile m)
     {
-        if (kind == RuleKind.Call && string.IsNullOrWhiteSpace(m.Type))
-            throw new RulePackException($"rule {ruleId} has a match without a type");
+        if (kind == RuleKind.Call && string.IsNullOrWhiteSpace(m.Type) && m.TypePrefixes is not { Count: > 0 })
+            throw new RulePackException($"rule {ruleId} has a match without a type or typePrefixes");
         if (kind == RuleKind.PInvoke && !string.IsNullOrWhiteSpace(m.Type))
             throw new RulePackException($"pinvoke rule {ruleId} must not name a type");
-        if (kind == RuleKind.Call && m.Modules is { Count: > 0 })
+        if (kind == RuleKind.Call && (m.Modules is { Count: > 0 } || m.ModuleContains is { Count: > 0 }))
             throw new RulePackException($"call rule {ruleId} must not name modules");
+        if (kind == RuleKind.PInvoke && (m.TypePrefixes is { Count: > 0 } || m.Argument is not null))
+            throw new RulePackException($"pinvoke rule {ruleId} must not use call-only match fields");
+
+        ArgumentCondition? argument = null;
+        if (m.Argument is not null)
+        {
+            if (m.Argument.Mode is not ("literalPrefix" or "otherwise"))
+                throw new RulePackException($"rule {ruleId} has an unknown argument mode {m.Argument.Mode}");
+            if (m.Argument.Prefixes is not { Count: > 0 })
+                throw new RulePackException($"rule {ruleId} has an argument condition without prefixes");
+            argument = new ArgumentCondition { Mode = m.Argument.Mode, Prefixes = m.Argument.Prefixes };
+        }
 
         return new RuleMatch
         {
             TypeName = NormalizeTypeName(m.Type ?? ""),
+            TypePrefixes = m.TypePrefixes,
+            ExcludeTypes = m.ExcludeTypes?.Select(NormalizeTypeName).ToList(),
+            ExcludeTypeSuffixes = m.ExcludeTypeSuffixes,
+            ExcludeTypePrefixes = m.ExcludeTypePrefixes,
             Methods = m.Methods,
+            MethodPrefixes = m.MethodPrefixes,
+            ExcludeMethods = m.ExcludeMethods,
+            FirstParameter = m.FirstParameter is null ? null : NormalizeTypeName(m.FirstParameter),
+            Argument = argument,
             Assemblies = m.Assemblies,
             Parameters = m.Parameters?.Select(p => (IReadOnlyList<string>)p.Select(NormalizeTypeName).ToList()).ToList(),
             Modules = m.Modules,
+            ModuleContains = m.ModuleContains?.Select(x => x.ToLowerInvariant()).ToList(),
         };
     }
 
@@ -176,6 +300,17 @@ public sealed class RulePack
         public string? ExplanationKey { get; set; }
         public string? Kind { get; set; }
         public List<MatchFile>? Match { get; set; }
+        public string? Severity { get; set; }
+        public List<string>? SuppressedBy { get; set; }
+        public Dictionary<string, string>? GameVerdicts { get; set; }
+        public string? Detector { get; set; }
+        public List<string>? Patterns { get; set; }
+    }
+
+    private sealed class ArgumentFile
+    {
+        public string Mode { get; set; } = "";
+        public List<string>? Prefixes { get; set; }
     }
 
     private sealed class MatchFile
@@ -185,6 +320,15 @@ public sealed class RulePack
         public List<string>? Assemblies { get; set; }
         public List<List<string>>? Parameters { get; set; }
         public List<string>? Modules { get; set; }
+        public List<string>? TypePrefixes { get; set; }
+        public List<string>? ExcludeTypes { get; set; }
+        public List<string>? ExcludeTypeSuffixes { get; set; }
+        public List<string>? ExcludeTypePrefixes { get; set; }
+        public List<string>? MethodPrefixes { get; set; }
+        public List<string>? ExcludeMethods { get; set; }
+        public string? FirstParameter { get; set; }
+        public ArgumentFile? Argument { get; set; }
+        public List<string>? ModuleContains { get; set; }
     }
 }
 

@@ -26,6 +26,12 @@ internal static class Fixtures
         return RulePack.Load(Path.Combine(AppContext.BaseDirectory, "built-in-rules.v1.json"));
     }
 
+    /// <summary>The rule pack the pre-move Scanner shipped (1.0.0), kept frozen for the golden reports.</summary>
+    public static RulePack LoadLegacyRules()
+    {
+        return RulePack.Load(Path.Combine(AppContext.BaseDirectory, "golden", "rules", "built-in-rules.v1.0.0.json"));
+    }
+
     /// <summary>One entry point that calls each rule family once, plus a P/Invoke declaration.</summary>
     public static string BuildDemo(string path)
     {
