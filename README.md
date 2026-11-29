@@ -67,8 +67,9 @@ dotnet restore src/SuperDuckyScanner/SuperDuckyScanner.csproj -r win-x64 --force
 ## Release flow
 
 1. Set `<Version>` in `Directory.Build.props` (lockstep for packages and assets).
-2. Push the tag `v<Version>`, for example `v0.1.0`.
-3. `release.yml` runs in this order: `verify` (the tag must match `^v[0-9]+\.[0-9]+\.[0-9]+$` and `<Version>`; then restore, build and test), `assets` (one job per RID), `packages` (pack and push to nuget.org), and `release` (attach the assets and checksums to the GitHub release).
+2. Draft the release: `release-draft.yml` runs on every push to `main` (and on manual dispatch with an optional `version`). It calls `HagiCode-org/hagi-release-drafter@v0.1.2`, which derives the version from Conventional Commits and creates or updates one draft release `v<version>`. It never publishes. Needs `contents: write` in that job only.
+3. Review the draft notes. Push the tag `v<Version>`, for example `v0.1.0`; it must match the draft's tag and point at the commit the draft was created for.
+4. `release.yml` runs in this order: `verify` (the tag must match `^v[0-9]+\.[0-9]+\.[0-9]+$` and `<Version>`; then restore, build and test), `assets` (one job per RID), `packages` (pack and push to nuget.org), and `release` (attach the assets and checksums to the GitHub release).
 
 Owner prerequisite before the first publish: on nuget.org, create a Trusted Publishing policy for the repository `HagiCode-org/hagicode-mod-scanner` and the workflow file `release.yml`, then set the repository secret `NUGET_USER`. No long-lived NuGet API key is stored anywhere. Without `NUGET_USER` the `packages` job fails with an explicit message.
 
