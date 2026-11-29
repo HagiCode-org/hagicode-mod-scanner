@@ -1,0 +1,138 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify tag, build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag against the lockstep version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' must match vMAJOR.MINOR.PATCH (for example v0.1.0)"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          PROPS_VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
+          if [[ "$PROPS_VERSION" != "$VERSION" ]]; then
+            echo "::error::Tag version $VERSION differs from <Version> $PROPS_VERSION in Directory.Build.props"
+            exit 1
+          fi
+          echo "Releasing version $VERSION"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore (locked mode)
+        run: dotnet restore HagiCode.ModScanner.slnx --locked-mode
+
+      - name: Build (Release)
+        run: dotnet build HagiCode.ModScanner.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test HagiCode.ModScanner.slnx -c Release --no-build
+
+  assets:
+    name: assets (${{ matrix.rid }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: ubuntu-latest
+            rid: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Publish, write release-manifest.json and pack the asset
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/package-assets.sh "${{ matrix.rid }}" "${TAG#v}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.rid }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+
+  packages:
+    name: NuGet packages
+    needs: assets
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Require the NuGet user for Trusted Publishing
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+        run: |
+          if [[ -z "$NUGET_USER" ]]; then
+            echo "::error::Secret NUGET_USER is empty. Create the nuget.org Trusted Publishing policy for HagiCode-org/hagicode-mod-scanner with release.yml, then set NUGET_USER."
+            exit 1
+          fi
+
+      - name: Exchange the OIDC token for a short-lived NuGet API key
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Pack the executable tool packages
+        run: |
+          dotnet pack src/SuperDuckyScanner/SuperDuckyScanner.csproj -c Release -o nupkg
+          dotnet pack src/SuperDuckyHost/SuperDuckyHost.csproj -c Release -o nupkg
+
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "nupkg/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  release:
+    name: GitHub release
+    needs: [assets, packages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          path: dist
+          merge-multiple: true
+
+      - name: Attach the RID assets and checksums to the release for the tag
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          gh release upload "$TAG" dist/*.tar.gz dist/*.tar.gz.sha256 --clobber

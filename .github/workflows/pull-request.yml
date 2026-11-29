@@ -1,0 +1,75 @@
+name: pull-request
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: build-and-test (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: ubuntu-latest
+            rid: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore (locked mode)
+        run: dotnet restore HagiCode.ModScanner.slnx --locked-mode
+
+      - name: Build (Release)
+        run: dotnet build HagiCode.ModScanner.slnx -c Release --no-restore
+
+      - name: Publish Scanner and Probe for the tests (framework-dependent)
+        shell: bash
+        run: |
+          OUT="$RUNNER_TEMP/scanner-${{ matrix.rid }}"
+          dotnet publish src/SuperDuckyScanner/SuperDuckyScanner.csproj -c Release -r ${{ matrix.rid }} -p:RestoreLockedMode=true -o "$OUT"
+          dotnet publish src/SuperDuckyProbe/SuperDuckyProbe.csproj -c Release -r ${{ matrix.rid }} -o "$OUT"
+
+      - name: Install the pinned .NET 10.0.15 runtime into the SDK root (test dependency, never shipped)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ROOT="$(dirname "$(readlink -f "$(command -v dotnet)")")"
+          curl -sSfL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --runtime dotnet --version 10.0.15 --install-dir "$ROOT"
+          echo "SUPERDUCKY_SMOKE_DOTNET_ROOT=$ROOT" >> "$GITHUB_ENV"
+
+      - name: Install the pinned .NET 10.0.15 runtime into the SDK root (test dependency, never shipped)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = Split-Path -Parent (Get-Command dotnet).Source
+          Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Runtime dotnet -Version 10.0.15 -InstallDir $root
+          "SUPERDUCKY_SMOKE_DOTNET_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Prepare the Windows Host test snapshot
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/snapshot"
+          cp tests/HagiCode.ModScanner.Tests/golden/fixtures/Demo.dll "$RUNNER_TEMP/snapshot/NoFog.dll"
+          echo "SUPERDUCKY_SNAPSHOT_DIR=$RUNNER_TEMP/snapshot" >> "$GITHUB_ENV"
+
+      - name: Test
+        shell: bash
+        env:
+          SUPERDUCKY_SMOKE_SCANNER_DIR: ${{ runner.temp }}/scanner-${{ matrix.rid }}
+          SUPERDUCKY_SCANNER_DIR: ${{ runner.temp }}/scanner-${{ matrix.rid }}
+          SUPERDUCKY_PROBE_DIR: ${{ runner.temp }}/scanner-${{ matrix.rid }}
+        run: dotnet test HagiCode.ModScanner.slnx -c Release --no-build
