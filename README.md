@@ -71,6 +71,8 @@ dotnet restore src/SuperDuckyScanner/SuperDuckyScanner.csproj -r win-x64 --force
 3. Review the draft notes. Push the tag `v<Version>`, for example `v0.1.0`; it must match the draft's tag and point at the commit the draft was created for.
 4. `release.yml` runs in this order: `verify` (the tag must match `^v[0-9]+\.[0-9]+\.[0-9]+$` and `<Version>`; then restore, build and test), `assets` (one job per RID), `packages` (pack and push to nuget.org), and `release` (attach the assets and checksums to the GitHub release).
 
+Every push to `main` also runs `release.yml` on the dev channel: `verify` (restore, build and test), then `packages` pushes `<Version>-dev.<run_number>` (for example `0.1.0-dev.42`) to nuget.org. The dev channel creates no GitHub release and no RID assets. Dev versions sort below the stable `<Version>`. Each run publishes new, permanent versions to nuget.org; a version can be unlisted there but not deleted. The dev version uses the same `<Version>` as the next stable release, so bump `<Version>` in `Directory.Build.props` after a stable release if the dev builds should target the following version.
+
 Owner prerequisite before the first publish: on nuget.org, create a Trusted Publishing policy for the repository `HagiCode-org/hagicode-mod-scanner` and the workflow file `release.yml`, then set the repository secret `NUGET_USER`. No long-lived NuGet API key is stored anywhere. Without `NUGET_USER` the `packages` job fails with an explicit message.
 
 ## Source of the port
