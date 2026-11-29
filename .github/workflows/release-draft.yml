@@ -1,0 +1,43 @@
+name: Release Draft (hagi-release-drafter)
+
+# Drafts the next stable release through the centralized HagiCode-org/hagi-release-drafter action.
+# Publishing the draft is a manual step; this workflow never publishes a release.
+# The draft's tag v<version> is pushed later by the owner; release.yml then attaches the RID assets to that draft.
+# Drafts on push to main and on manual dispatch.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional stable X.Y.Z to use instead of the version derived from commits
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-draft
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      # Full history and tags: the drafter refuses shallow clones before it computes any release data.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Draft release
+        id: draft
+        uses: HagiCode-org/hagi-release-drafter@v0.1.2
+        with:
+          version: ${{ inputs.version }}
+          title-template: 'v{version}'
