@@ -8,7 +8,9 @@
     <!-- NuGet tool package: HagiCode.ModScanner.Host, command hagicode-mod-scanner-host. Version comes from Directory.Build.props. -->
     <PackageId>HagiCode.ModScanner.Host</PackageId>
     <Title>HagiCode Mod Scanner Host</Title>
-    <Description>Windows restricted-token launcher for the HagiCode Mod Scanner: runs the Scanner in an isolated child with verified file access.</Description>
+    <Description>Windows-only host for the HagiCode Mod Scanner. It runs the Scanner under a restricted token inside a job object, feeds it the scan request, and opens the files being scanned through verified, read-only handles. It refuses to start the Scanner when isolation cannot be set up.</Description>
+    <PackageTags>windows sandbox restricted-token isolation unity mod security superducky hagicode</PackageTags>
+    <PackageReadmeSource>$(MSBuildThisFileDirectory)../../docs/nuget/HagiCode.ModScanner.Host.md</PackageReadmeSource>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>hagicode-mod-scanner-host</ToolCommandName>
   </PropertyGroup>

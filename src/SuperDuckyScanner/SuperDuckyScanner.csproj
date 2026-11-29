@@ -8,7 +8,9 @@
     <!-- NuGet tool package: HagiCode.ModScanner, command hagicode-mod-scanner. Version comes from Directory.Build.props. -->
     <PackageId>HagiCode.ModScanner</PackageId>
     <Title>HagiCode Mod Scanner</Title>
-    <Description>Offline static scanner that reports which capabilities the managed code of a Unity mod can call, with the files analyzed and the coverage gaps.</Description>
+    <Description>Offline static scanner for Unity mods. It reports which capabilities the managed code can call (file writes, networking, process startup, dynamic assembly loading, P/Invoke), lists the files it analyzed, and states where its coverage is incomplete. It reads the mod on disk and never runs it.</Description>
+    <PackageTags>unity mod security static-analysis il capabilities superducky hagicode</PackageTags>
+    <PackageReadmeSource>$(MSBuildThisFileDirectory)../../docs/nuget/HagiCode.ModScanner.md</PackageReadmeSource>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>hagicode-mod-scanner</ToolCommandName>
   </PropertyGroup>
