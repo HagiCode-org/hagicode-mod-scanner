@@ -1,0 +1,52 @@
+<Project>
+
+  <!-- Executables must run only on the pinned runtime: no roll-forward to another patch or major version. -->
+  <PropertyGroup Condition="'$(OutputType)' == 'Exe' and '$(IsTestProject)' != 'true'">
+    <RollForward>Disable</RollForward>
+  </PropertyGroup>
+
+  <!-- Package metadata for every packable project (IsPackable is not yet set when this file is evaluated). -->
+  <PropertyGroup Condition="'$(IsTestProject)' != 'true' and '$(IsPackable)' != 'false'">
+    <Authors>HagiCode</Authors>
+    <Company>HagiCode</Company>
+    <Copyright>Copyright 2026 HagiCode</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/HagiCode-org/hagicode-mod-scanner</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/HagiCode-org/hagicode-mod-scanner</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsTestProject)' != 'true' and '$(IsPackable)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" />
+    <None Include="$(MSBuildThisFileDirectory)LICENSE" Pack="true" PackagePath="\" />
+    <None Include="$(MSBuildThisFileDirectory)NOTICE" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <!--
+    Every executable carries the rule pack, the third-party notices and the reference assemblies next to it. They are
+    copied into publish output (release assets), and a tool package takes its tools folder from that publish output.
+    The Scanner reads them at run time from its own folder.
+  -->
+  <ItemGroup Condition="'$(OutputType)' == 'Exe' and '$(IsTestProject)' != 'true'">
+    <None Include="$(MSBuildThisFileDirectory)rules/built-in-rules.v1.json" Link="rules/built-in-rules.v1.json" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)licenses/*.txt" Link="licenses/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.netcore.app.ref/$(RuntimeFrameworkVersion)/ref/$(TargetFramework)/*.dll" Link="refs/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.netcore.app.ref/$(RuntimeFrameworkVersion)/LICENSE.TXT" Link="licenses/dotnet-LICENSE.TXT" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.netcore.app.ref/$(RuntimeFrameworkVersion)/THIRD-PARTY-NOTICES.TXT" Link="licenses/dotnet-THIRD-PARTY-NOTICES.TXT" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
+    Framework-dependent publish output must not carry its own host libraries. The SDK copies hostfxr and hostpolicy
+    next to the executable; the apphost then treats that folder as a .NET root and reports that Microsoft.NETCore.App
+    is missing, even when the pinned runtime is installed. Removing them lets the apphost resolve the runtime from
+    DOTNET_ROOT or the default install location, the same as the dotnet muxer.
+  -->
+  <Target Name="RemoveAppLocalHostLibraries" AfterTargets="Publish" Condition="'$(OutputType)' == 'Exe' and '$(IsTestProject)' != 'true' and '$(SelfContained)' != 'true'">
+    <ItemGroup>
+      <_AppLocalHostLibrary Include="$(PublishDir)hostfxr.dll;$(PublishDir)hostpolicy.dll;$(PublishDir)libhostfxr.so;$(PublishDir)libhostpolicy.so;$(PublishDir)libhostfxr.dylib;$(PublishDir)libhostpolicy.dylib" />
+    </ItemGroup>
+    <Delete Files="@(_AppLocalHostLibrary)" />
+  </Target>
+
+</Project>

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SuperDuckyScanner/SuperDuckyScanner.csproj" />
+    <Project Path="src/SuperDuckyHost/SuperDuckyHost.csproj" />
+    <Project Path="src/SuperDuckyProbe/SuperDuckyProbe.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HagiCode.ModScanner.Tests/HagiCode.ModScanner.Tests.csproj" />
+    <Project Path="tests/HagiCode.ModScanner.Host.Tests/HagiCode.ModScanner.Host.Tests.csproj" />
+  </Folder>
+</Solution>

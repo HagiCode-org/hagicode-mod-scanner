@@ -1,0 +1,19 @@
+<Project>
+
+  <!--
+    Shared settings for every project in this solution. <Version> is the single lockstep version: the NuGet packages
+    and the win-x64 / linux-x64 release assets are all built from it, and a release tag must be v<Version>.
+  -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Runtime build pin: outputs are framework-dependent and name this Microsoft.NETCore.App version. -->
+    <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
+  </PropertyGroup>
+
+</Project>

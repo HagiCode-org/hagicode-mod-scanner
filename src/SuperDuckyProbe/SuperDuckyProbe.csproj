@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Trusted test probe for the scanner host. It runs as the restricted-token child and reports what that child can and
+    cannot do. It is a test instrument: it ships only as a release asset, never as a NuGet package.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SuperDuckyProbe</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

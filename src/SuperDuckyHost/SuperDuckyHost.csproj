@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SuperDuckyHost</AssemblyName>
+    <RootNamespace>SuperDucky.Host</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <!-- NuGet tool package: HagiCode.ModScanner.Host, command hagicode-mod-scanner-host. Version comes from Directory.Build.props. -->
+    <PackageId>HagiCode.ModScanner.Host</PackageId>
+    <Title>HagiCode Mod Scanner Host</Title>
+    <Description>Windows restricted-token launcher for the HagiCode Mod Scanner: runs the Scanner in an isolated child with verified file access.</Description>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>hagicode-mod-scanner-host</ToolCommandName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HagiCode.ModScanner.Host.Tests" />
+  </ItemGroup>
+
+</Project>

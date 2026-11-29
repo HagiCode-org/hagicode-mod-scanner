@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SuperDuckyScanner</AssemblyName>
+    <RootNamespace>SuperDucky.Scanner</RootNamespace>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- NuGet tool package: HagiCode.ModScanner, command hagicode-mod-scanner. Version comes from Directory.Build.props. -->
+    <PackageId>HagiCode.ModScanner</PackageId>
+    <Title>HagiCode Mod Scanner</Title>
+    <Description>Offline static scanner that reports which capabilities the managed code of a Unity mod can call, with the files analyzed and the coverage gaps.</Description>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>hagicode-mod-scanner</ToolCommandName>
+  </PropertyGroup>
+
+  <!-- Per-RID lock files: publish with RuntimeIdentifier and RestoreLockedMode=true reads packages.<rid>.lock.json. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HagiCode.ModScanner.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Pinned: the snippet path and every version bump must be recorded in the bundled notices. -->
+    <PackageReference Include="ICSharpCode.Decompiler" Version="[11.2.0.10050]" />
+  </ItemGroup>
+
+  <!-- Stages the metadata-only reference pack for the offline ILSpy resolver (copied to refs/ by Directory.Build.targets). -->
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.NETCore.App.Ref" Version="[$(RuntimeFrameworkVersion)]" />
+  </ItemGroup>
+
+</Project>
