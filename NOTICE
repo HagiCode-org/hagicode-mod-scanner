@@ -2,3 +2,18 @@ HagiCode Mod Scanner
 Copyright 2026 HagiCode
 
 This product includes software developed at HagiCode (https://github.com/HagiCode-org).
+
+Third-party components
+----------------------
+
+The release assets and the NuGet tool packages bundle these components. Their notices are shipped next to the programs
+in the licenses/ folder.
+
+- ICSharpCode.Decompiler 11.2.0.10050 (MIT License, Copyright 2011-2026 AlphaSierraPapa).
+  Bundled as ICSharpCode.Decompiler.dll. Notice: licenses/ICSharpCode.Decompiler.txt.
+
+- Microsoft.NETCore.App.Ref 10.0.15 reference assemblies, metadata only, in refs/ for the offline ILSpy resolver.
+  Notices: licenses/dotnet-LICENSE.TXT and licenses/dotnet-THIRD-PARTY-NOTICES.TXT.
+  The .NET runtime itself is not bundled. Consumers must provide Microsoft.NETCore.App 10.0.15.
+
+The built-in rule pack (rules/built-in-rules.v1.json) is part of this repository and is covered by LICENSE.
