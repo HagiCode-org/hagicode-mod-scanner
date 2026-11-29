@@ -1,35 +1,67 @@
 name: release
 
+# Two channels, one workflow (the nuget.org Trusted Publishing policy is bound to this file name):
+#   stable  push of tag vX.Y.Z      -> verify, RID assets, NuGet packages at X.Y.Z, GitHub release with the assets
+#   dev     push to main            -> verify, NuGet packages at X.Y.Z-dev.<run_number>, no GitHub release and no assets
+# The dev version is the lockstep <Version> from Directory.Build.props plus a dev suffix, so it sorts below the stable X.Y.Z.
+
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*.*.*"
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify:
-    name: verify tag, build and test
+    name: verify version, build and test
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check tag against the lockstep version
+      - name: Resolve the version and channel
+        id: version
         env:
-          TAG: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Tag '$TAG' must match vMAJOR.MINOR.PATCH (for example v0.1.0)"
+          BASE="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
+          if [[ "$REF" == refs/tags/* ]]; then
+            TAG="${REF#refs/tags/}"
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag '$TAG' must match vMAJOR.MINOR.PATCH (for example v0.1.0)"
+              exit 1
+            fi
+            VERSION="${TAG#v}"
+            if [[ "$BASE" != "$VERSION" ]]; then
+              echo "::error::Tag version $VERSION differs from <Version> $BASE in Directory.Build.props"
+              exit 1
+            fi
+            CHANNEL=stable
+          elif [[ "$REF" == "refs/heads/main" ]]; then
+            if [[ ! "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::<Version> '$BASE' in Directory.Build.props must be X.Y.Z to build a dev version"
+              exit 1
+            fi
+            VERSION="$BASE-dev.$RUN_NUMBER"
+            CHANNEL=dev
+          else
+            echo "::error::Unsupported ref '$REF'; release runs on tags vX.Y.Z and on main"
             exit 1
           fi
-          VERSION="${TAG#v}"
-          PROPS_VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
-          if [[ "$PROPS_VERSION" != "$VERSION" ]]; then
-            echo "::error::Tag version $VERSION differs from <Version> $PROPS_VERSION in Directory.Build.props"
-            exit 1
-          fi
-          echo "Releasing version $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "Releasing $CHANNEL version $VERSION"
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -47,6 +79,7 @@ jobs:
   assets:
     name: assets (${{ matrix.rid }})
     needs: verify
+    if: needs.verify.outputs.channel == 'stable'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -66,8 +99,8 @@ jobs:
       - name: Publish, write release-manifest.json and pack the asset
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
-        run: scripts/package-assets.sh "${{ matrix.rid }}" "${TAG#v}" dist
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: scripts/package-assets.sh "${{ matrix.rid }}" "$VERSION" dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -77,8 +110,10 @@ jobs:
             dist/*.tar.gz.sha256
 
   packages:
-    name: NuGet packages
-    needs: assets
+    name: NuGet packages (${{ needs.verify.outputs.channel }})
+    needs: [verify, assets]
+    # assets is skipped on the dev channel; any other non-success result stops the publish.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.assets.result == 'success' || needs.assets.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -106,9 +141,11 @@ jobs:
           user: ${{ secrets.NUGET_USER }}
 
       - name: Pack the executable tool packages
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          dotnet pack src/SuperDuckyScanner/SuperDuckyScanner.csproj -c Release -o nupkg
-          dotnet pack src/SuperDuckyHost/SuperDuckyHost.csproj -c Release -o nupkg
+          dotnet pack src/SuperDuckyScanner/SuperDuckyScanner.csproj -c Release -p:Version="$VERSION" -o nupkg
+          dotnet pack src/SuperDuckyHost/SuperDuckyHost.csproj -c Release -p:Version="$VERSION" -o nupkg
 
       - name: Push to nuget.org
         env:
@@ -117,7 +154,8 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [assets, packages]
+    needs: [verify, assets, packages]
+    if: needs.verify.outputs.channel == 'stable'
     runs-on: ubuntu-latest
     permissions:
       contents: write
