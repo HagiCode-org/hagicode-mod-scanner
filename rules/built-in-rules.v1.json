@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.2.0",
+  "ruleSetVersion": "1.4.0",
   "rules": [
     {
       "id": "SD-PROCESS-001",
@@ -22,7 +22,7 @@
       "gameVerdicts": { "probably-stolen": "refused" },
       "suppressedBy": [ "SD-PROCESS-001" ],
       "match": [
-        { "type": "System.Diagnostics.Process" },
+        { "type": "System.Diagnostics.Process", "excludeMethods": [ "GetCurrentProcess", "get_Id", "get_ProcessName", "get_MainModule", "get_Modules", "get_StartTime", "get_TotalProcessorTime", "get_WorkingSet64", "get_PrivateMemorySize64", "get_HandleCount" ] },
         { "type": "System.Diagnostics.ProcessStartInfo" }
       ]
     },
@@ -120,7 +120,7 @@
       "severity": "warning",
       "suppressedBy": [ "SD-NET-001" ],
       "match": [
-        { "typePrefixes": [ "System.Net.", "UnityEngine.Networking.UnityWebRequest", "Steamworks.SteamHTTP", "Steamworks.SteamNetworking", "Steamworks.SteamNetworkingSockets", "Steamworks.SteamNetworkingMessages" ], "excludeTypes": [ "System.Net.WebUtility", "System.Net.IPAddress", "System.Net.IPEndPoint" ], "excludeTypePrefixes": [ "System.Net.Mime." ] },
+        { "typePrefixes": [ "System.Net.", "UnityEngine.Networking.UnityWebRequest", "Steamworks.SteamHTTP", "Steamworks.SteamNetworking", "Steamworks.SteamNetworkingSockets", "Steamworks.SteamNetworkingMessages", "WebSocketSharp.WebSocket", "WebSocketSharp.Server.", "LiteNetLib.NetManager" ], "excludeTypes": [ "System.Net.WebUtility", "System.Net.IPAddress", "System.Net.IPEndPoint" ], "excludeTypePrefixes": [ "System.Net.Mime." ] },
         { "type": "UnityEngine.WWW" },
         { "type": "UnityEngine.Ping" }
       ]
@@ -154,6 +154,26 @@
         { "type": "System.Linq.Expressions.LambdaExpression", "methods": [ "Compile" ] },
         { "type": "System.Linq.Expressions.Expression", "methods": [ "Compile" ] }
       ]
+    },
+    {
+      "id": "SD-DYNLOAD-003",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.dynamic.native",
+      "kind": "pinvoke",
+      "severity": "warning",
+      "tags": [ "attack:T1106" ],
+      "match": [
+        { "entries": [ "LoadLibrary", "LoadLibraryEx", "LdrLoadDll", "dlopen" ] }
+      ]
+    },
+    {
+      "id": "SD-DYNLOAD-004",
+      "category": "dynamic-code",
+      "explanationKey": "scan.rule.dynamic.jsonTypeHandling",
+      "kind": "heuristic",
+      "severity": "warning",
+      "tags": [ "attack:T1027" ],
+      "detector": "unsafe-json-type-handling"
     },
     {
       "id": "SD-PINVOKE-001",
@@ -224,7 +244,8 @@
       "category": "reflection-external",
       "explanationKey": "scan.rule.reflection.external",
       "kind": "heuristic",
-      "severity": "warning",
+      "severity": "notice",
+      "gameSeverities": { "probably-stolen": "warning" },
       "gameVerdicts": { "probably-stolen": "retiring" },
       "detector": "computed-reflection"
     },
@@ -342,7 +363,8 @@
       "category": "payload",
       "explanationKey": "scan.rule.payload.bundledFramework",
       "kind": "heuristic",
-      "severity": "critical",
+      "severity": "notice",
+      "gameSeverities": { "probably-stolen": "critical" },
       "gameVerdicts": { "probably-stolen": "refused" },
       "detector": "bundled-framework"
     },
@@ -396,6 +418,24 @@
       "kind": "heuristic",
       "severity": "warning",
       "detector": "obfuscator-marker"
+    },
+    {
+      "id": "SD-OBFUSC-007",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.packedArchive",
+      "kind": "heuristic",
+      "severity": "warning",
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "detector": "packed-archive-resource"
+    },
+    {
+      "id": "SD-OBFUSC-008",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.staticTable",
+      "kind": "heuristic",
+      "severity": "notice",
+      "detector": "static-data-table"
     },
     {
       "id": "SD-CRYPTO-001",
@@ -539,7 +579,7 @@
       "kind": "string",
       "severity": "critical",
       "tags": [ "attack:T1567" ],
-      "patterns": [ "discord.com/api/webhooks", "discordapp.com/api/webhooks", "api.telegram.org/bot", "pastebin.com/api", "paste.ee", "hastebin.com", "transfer.sh", "anonfiles", "gofile.io", "file.io/", "catbox.moe", "0x0.st", "webhook.site", "pipedream.net", "requestbin", "ngrok.io", "ngrok-free.app", "trycloudflare.com" ]
+      "patterns": [ "discord.com/api/webhooks", "discordapp.com/api/webhooks", "ptb.discord.com/api/webhooks", "canary.discord.com/api/webhooks", "api.telegram.org/bot", "hooks.slack.com/services/", "oapi.dingtalk.com/robot/send", "open.feishu.cn/open-apis/bot/v2/hook", "qyapi.weixin.qq.com/cgi-bin/webhook", "pastebin.com/api", "paste.ee", "hastebin.com", "transfer.sh", "anonfiles", "gofile.io", "file.io/", "catbox.moe", "0x0.st", "webhook.site", "pipedream.net", "requestbin", "ngrok.io", "ngrok-free.app", "trycloudflare.com" ]
     },
     {
       "id": "SD-RECON-001",
@@ -602,7 +642,7 @@
       "category": "input-capture",
       "explanationKey": "scan.rule.input.clipboard",
       "kind": "call",
-      "severity": "warning",
+      "severity": "notice",
       "tags": [ "attack:T1115" ],
       "match": [
         { "type": "UnityEngine.GUIUtility", "methods": [ "get_systemCopyBuffer", "set_systemCopyBuffer" ] },
@@ -631,6 +671,31 @@
       "severity": "warning",
       "tags": [ "attack:T1059" ],
       "patterns": [ "cmd.exe", "powershell", "pwsh.exe", "wscript", "cscript", "mshta", "rundll32", "regsvr32", "certutil", "bitsadmin", "-encodedcommand", "-executionpolicy", "/bin/sh", "/bin/bash", "osascript" ]
+    },
+    {
+      "id": "SD-PROCESS-006",
+      "category": "process",
+      "explanationKey": "scan.rule.process.native",
+      "kind": "pinvoke",
+      "severity": "critical",
+      "tags": [ "attack:T1059", "mbc:C0017" ],
+      "match": [
+        { "entries": [ "CreateProcess", "CreateProcessAsUser", "CreateProcessWithLogon", "CreateProcessWithToken", "ShellExecute", "ShellExecuteEx", "WinExec", "system", "_wsystem", "popen", "_popen", "execve", "execvp", "execl", "posix_spawn", "fork" ] }
+      ]
+    },
+    {
+      "id": "SD-PROCESS-007",
+      "category": "process",
+      "explanationKey": "scan.rule.process.selfInspect",
+      "kind": "call",
+      "severity": "notice",
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "suppressedBy": [ "SD-PROCESS-001", "SD-PROCESS-002" ],
+      "match": [
+        { "type": "System.Diagnostics.Process", "methods": [ "GetCurrentProcess", "get_Id", "get_ProcessName", "get_MainModule", "get_Modules", "get_StartTime", "get_TotalProcessorTime", "get_WorkingSet64", "get_PrivateMemorySize64", "get_HandleCount" ] },
+        { "typePrefixes": [ "System.Diagnostics.ProcessModule" ] }
+      ]
     },
     {
       "id": "SD-CAPA-001",
@@ -872,5 +937,10 @@
     },
     "duckov": {}
   },
-  "trustedReferencePrefixes": [ "System", "mscorlib", "netstandard", "Microsoft.CSharp", "WindowsBase" ]
+  "trustedReferencePrefixes": [ "System", "mscorlib", "netstandard", "Microsoft.CSharp", "WindowsBase" ],
+  "trustedBundledResourceSha256": [
+    "e96fc01100b6bbdc094b900efe47850cf97aa9df7c6a78cbe723b1decf5a506a",
+    "353daafec180bb8e7bbe4da78f2a7cdc78067392e3a4e79dc8e7af295f2371e6",
+    "80d13783a39f00d7c69e0673785f90c0f6421a78acb623c37a63f51a8c3dc8d3"
+  ]
 }
