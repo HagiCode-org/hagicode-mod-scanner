@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.2.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.4.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -13,23 +13,25 @@ Every finding names its rule, category, assembly, method, IL offset and matched 
 | `source` | `capa-rules: send keystrokes` | The outside library and rule the finding was inherited from. Absent for rules written here. |
 | `gameVerdict` | `refused`, `retiring` | What the game's own mod loader does with this evidence. `refused`: it will not enable the mod. `retiring`: allowed today, announced for removal. Absent when the pack records no verdict for the report's game. |
 
-Verdicts are recorded per game (`gameVerdicts` on a rule). Today only `probably-stolen` has them, taken from that game's in-game mod scanner. `duckov` has none, so its findings carry a severity only.
+Verdicts are recorded per game (`gameVerdicts` on a rule), and rules may also carry per-game `gameSeverities` overrides. Today only `probably-stolen` has verdicts, taken from that game's in-game mod scanner. `duckov` has none, so its findings carry a severity only.
+
+Callers may set `role: "library"` on bundled third-party dependency entries in `ScanRequest.scope.targets` so those assemblies resolve type/method references without emitting mod findings; omitting `role` defaults to `"mod"`.
 
 ## Rule families
 
 | Rules | Category | Reports |
 | --- | --- | --- |
-| `SD-PROCESS-001..004` | `process` | `Process.Start`, other `System.Diagnostics.Process` and `ProcessStartInfo` use, and `Application.OpenURL`. A literal `http(s)` URL is a `notice`; any other argument, including a computed one, is `critical`. |
+| `SD-PROCESS-001..004`, `007` | `process` | `Process.Start`, other `System.Diagnostics.Process` and `ProcessStartInfo` use, read-only current-process inspection (`SD-PROCESS-007`, `notice` by default, `critical` for `probably-stolen`), and `Application.OpenURL`. A literal or `http(s)`-prefixed formatted/concatenated URL is a `notice`; any other argument, including a computed one, is `critical`. |
 | `SD-FILE-001/002` | `files` | Destructive and general file access. |
-| `SD-NET-001/002` | `network` | Sockets, HTTP and web clients (`System.Net.Mime` excluded). |
-| `SD-DYNLOAD-001/002` | `dynamic-code` | Assembly loading, `System.Reflection.Emit`, expression compilation, `Activator.CreateInstance` by name. `Activator.CreateInstance(Type)` is not matched. |
+| `SD-NET-001/002` | `network` | Sockets, HTTP and web clients (`System.Net.Mime` excluded), plus `WebSocketSharp` and `LiteNetLib.NetManager`. |
+| `SD-DYNLOAD-001..004` | `dynamic-code` | Assembly loading, `System.Reflection.Emit`, expression compilation, `Activator.CreateInstance` by name, native `LoadLibrary`/`dlopen` P/Invokes, and non-`None` `Newtonsoft.Json` `TypeNameHandling`. `Activator.CreateInstance(Type)` is not matched. |
 | `SD-PINVOKE-001`, `SD-NATIVE-001..003` | `native` | P/Invoke declarations, `Marshal` calls, `calli`, pointer-typed signatures and fields. |
 | `SD-REFLECT-001..003` | `reflection-external` | Reflection that reaches a runtime, engine or patch-library type, and reflection with a computed type name. The member looked up is also run against the call rules, so `typeof(File).GetMethod("Delete")` reads like `File.Delete`. |
 | `SD-THREAD-001` | `threads` | New threads and `Task.Run`. |
 | `SD-STEAM-001..006` | `steam`, `steam-auth` | Steamworks calls. Read-only use is a `notice`. Account calls, workshop writes, native `steam_api` imports and Steam internals strings are `critical` and `refused` for Probably Stolen. `ModHelper` auth tickets are a `warning`. |
 | `SD-CRED-001` | `credential-access` | String constants naming browser or wallet credential stores. |
-| `SD-PAYLOAD-001/002` | `payload` | An embedded executable (MZ, ELF, Mach-O), and a bundled Harmony, MonoMod or Cecil. |
-| `SD-OBFUSC-001..006` | `obfuscation` | Code the scanner cannot read; see below. |
+| `SD-PAYLOAD-001/002` | `payload` | An embedded executable (MZ, ELF, Mach-O), and a bundled Harmony, MonoMod or Cecil. Embedded PE resources whose SHA-256 matches `trustedBundledResourceSha256` (unmodified `0Harmony.dll` builds) report under `SD-PAYLOAD-002` (`notice` by default, `critical`/`refused` for `probably-stolen`) rather than `SD-PAYLOAD-001`. |
+| `SD-OBFUSC-001..008` | `obfuscation` | Code the scanner cannot read, packed resource archives (`SD-OBFUSC-007`, `warning` by default) and small static lookup tables (`SD-OBFUSC-008`, `notice`); see below. |
 | `SD-CRYPTO-001..006` | `crypto` | Symmetric ciphers (AES, Rijndael, DES, 3DES, RC2, ChaCha20-Poly1305, `CryptoStream`), asymmetric ones (RSA, DSA, ECDSA, ECDH), DPAPI (`ProtectedData`, a `warning` because stealers use it to open browser stores), third-party libraries (BouncyCastle, libsodium wrappers), native crypto imports (`bcrypt`, `crypt32`, `CryptEncrypt`), and cipher tables in static data. Hashing and random numbers are not reported. All `notice` except DPAPI. |
 | `SD-ANTI-001..003` | `anti-analysis` | Debugger checks (managed and native) and strings naming VMs, sandboxes and analysis tools. |
 | `SD-PERSIST-001` | `persistence` | Strings for Run keys, startup folders, scheduled tasks, autostart and cron. |
@@ -37,7 +39,7 @@ Verdicts are recorded per game (`gameVerdicts` on a rule). Today only `probably-
 | `SD-RECON-001/002` | `recon` | Machine and user identifiers, WMI queries, MAC addresses; public-IP lookup services. |
 | `SD-INJECT-001/002` | `injection` | Native process-injection imports (`WriteProcessMemory`, `CreateRemoteThread` and similar); executable-memory imports (`VirtualAlloc`, `VirtualProtect`). |
 | `SD-INPUT-001..003` | `input-capture` | Keyboard hooks and polling, clipboard access, screenshots, microphone and camera. |
-| `SD-PROCESS-005` | `process` | Strings for shells and script hosts (`cmd.exe`, `powershell`, `mshta`, `rundll32`, `certutil`). |
+| `SD-PROCESS-005/006` | `process` | Strings for shells and script hosts (`cmd.exe`, `powershell`, `mshta`, `rundll32`, `certutil`), and native P/Invoke process creation (`CreateProcess`, `ShellExecute`, `WinExec`, `system`, `popen`, `execve`, `posix_spawn`). |
 | `SD-CAPA-NNN` | various | Inherited from capa-rules; see below. |
 
 A more specific rule on the same instruction suppresses a less specific one (`suppressedBy`), so a single call is reported once.
@@ -51,7 +53,9 @@ A more specific rule on the same instruction suppresses a less specific one (`su
 | `SD-OBFUSC-003` | The same test applied to static field data (`FieldRVA`). |
 | `SD-OBFUSC-004` | A base64 string constant of 1024 characters or more. |
 | `SD-OBFUSC-005` | At least 10 identifiers, a quarter or more unreadable (control, invisible or private-use characters). |
-| `SD-OBFUSC-006` | An obfuscator marker type or namespace (ConfuserEx, SmartAssembly, Eazfuscator and similar). |
+| `SD-OBFUSC-006` | An obfuscator marker type or namespace (ConfuserEx, SmartAssembly, Eazfuscator, Sans_Protector and similar). |
+| `SD-OBFUSC-007` | A packed archive resource (ZIP, GZip or Costura `.compressed`), `warning` by default and `critical` (`refused`) for `probably-stolen`. |
+| `SD-OBFUSC-008` | Static `<PrivateImplementationDetails>` data under 4 KB with entropy between 7.5 and 7.75 (`notice`, such as compiled lookup tables). |
 
 Any `obfuscation` finding adds the coverage reason `obfuscation-suspected` to its target, with the rule IDs as detail, and the report's coverage becomes `partial`. The thresholds come from the game's own scanner.
 
@@ -73,7 +77,7 @@ To refresh: clone capa-rules, run `python3 scripts/import-capa-rules.py <checkou
 
 - Hashing, random numbers and weak-algorithm findings (MD5, SHA-1, DES as a weakness) are not reported.
 - Folder-level payload and opaque-file checks. They need the host to stage the files and are not part of the managed scan.
-- Newtonsoft `TypeNameHandling`, Harmony attribute analysis, `UnpatchAll` and loader targets.
+- Harmony attribute analysis, `UnpatchAll` and loader targets.
 - Type names written bare, without an assembly, in reflection are not resolved against the game's assemblies.
 - A "literal" argument is only reported when the stack analysis can prove it. It gives up at branches, so a computed verdict can be a false positive but a literal verdict is never invented.
 
