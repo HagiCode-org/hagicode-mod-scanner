@@ -49,6 +49,8 @@ public sealed class TargetInput
     /// <summary>False when the main process rejected or could not stage the entry; Reason then says why.</summary>
     [JsonPropertyName("captured")] public bool Captured { get; set; } = true;
     [JsonPropertyName("reason")] public string? Reason { get; set; }
+    /// <summary>Optional file role: mod (default) or library (bundled dependency resolved for references only).</summary>
+    [JsonPropertyName("role")] public string? Role { get; set; }
 }
 
 public sealed class DependencyInput
@@ -99,6 +101,7 @@ public sealed class TargetResult
     /// <summary>analyzed | missing | corrupt | notManaged | rejected | tooLarge</summary>
     [JsonPropertyName("status")] public string Status { get; set; } = "";
     [JsonPropertyName("reason")] public string? Reason { get; set; }
+    [JsonPropertyName("role")] public string? Role { get; set; }
     [JsonPropertyName("methodsAnalyzed")] public int MethodsAnalyzed { get; set; }
     [JsonPropertyName("methodsSkipped")] public int MethodsSkipped { get; set; }
 }

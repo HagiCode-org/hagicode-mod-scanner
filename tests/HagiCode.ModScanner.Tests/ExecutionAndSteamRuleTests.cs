@@ -324,4 +324,152 @@ public class ExecutionAndSteamRuleTests
         Assert.Empty(report.Findings);
         Assert.Equal("complete", report.Coverage.Status);
     }
+
+    [Fact]
+    public void NativeProcessAndDynamicLoadPInvokesAreReported()
+    {
+        var asm = new RawAssembly("Mod");
+        asm.Class("Fx", "Entry", c =>
+        {
+            c.PInvoke("StartProc", "kernel32.dll", "CreateProcessW");
+            c.PInvoke("Shell", "msvcrt.dll", "system");
+            c.PInvoke("LoadWin", "kernel32.dll", "LoadLibraryW");
+            c.PInvoke("LoadUnix", "libdl.so.2", "dlopen");
+            c.PInvoke("Tick", "kernel32.dll", "GetTickCount");
+        });
+
+        var report = Scan(asm);
+
+        Assert.Equal(["SD-PINVOKE-001", "SD-PROCESS-006"], Ids(report, "StartProc"));
+        Assert.Equal(["SD-PINVOKE-001", "SD-PROCESS-006"], Ids(report, "Shell"));
+        Assert.Equal(["SD-DYNLOAD-003", "SD-PINVOKE-001"], Ids(report, "LoadWin"));
+        Assert.Equal(["SD-DYNLOAD-003", "SD-PINVOKE-001"], Ids(report, "LoadUnix"));
+        Assert.Equal(["SD-PINVOKE-001"], Ids(report, "Tick"));
+        Assert.Equal("critical", report.Findings.First(f => f.RuleId == "SD-PROCESS-006").Severity);
+        Assert.Equal("warning", report.Findings.First(f => f.RuleId == "SD-DYNLOAD-003").Severity);
+    }
+
+    [Fact]
+    public void ThirdPartyNetworkingLibrariesAreReported()
+    {
+        var asm = new RawAssembly("Mod");
+        var wsConnect = asm.Method("websocket-sharp", "WebSocketSharp", "WebSocket", "Connect", Sig.Void, instance: true);
+        var liteStart = asm.Method("LiteNetLib", "LiteNetLib", "NetManager", "Start", Sig.Bool, instance: true);
+        asm.Class("Fx", "Entry", c =>
+        {
+            c.Method("SocketConnect", il => { il.OpCode(ILOpCode.Ldnull); il.Call(wsConnect); il.OpCode(ILOpCode.Ret); });
+            c.Method("NetStart", il => { il.OpCode(ILOpCode.Ldnull); il.Call(liteStart); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
+        });
+
+        var report = Scan(asm);
+
+        Assert.Equal(["SD-NET-002"], Ids(report, "SocketConnect"));
+        Assert.Equal(["SD-NET-002"], Ids(report, "NetStart"));
+    }
+
+    [Fact]
+    public void UnsafeNewtonsoftTypeNameHandlingIsReportedOnlyWhenNonZero()
+    {
+        var asm = new RawAssembly("Mod");
+        var setHandling = asm.Method("Newtonsoft.Json", "Newtonsoft.Json", "JsonSerializerSettings", "set_TypeNameHandling", Sig.Void, instance: true, Sig.Int32);
+        asm.Class("Fx", "Entry", c =>
+        {
+            c.Method("SafeNone", il => { il.OpCode(ILOpCode.Ldnull); il.LoadConstantI4(0); il.Call(setHandling); il.OpCode(ILOpCode.Ret); });
+            c.Method("UnsafeAuto", il => { il.OpCode(ILOpCode.Ldnull); il.LoadConstantI4(4); il.Call(setHandling); il.OpCode(ILOpCode.Ret); });
+            c.Method("Computed", il => { il.OpCode(ILOpCode.Ldnull); il.OpCode(ILOpCode.Ldarg_0); il.Call(setHandling); il.OpCode(ILOpCode.Ret); },
+                parameters: p => p.AddParameter().Type().Int32(), parameterCount: 1);
+        });
+
+        var report = Scan(asm);
+
+        Assert.Empty(Ids(report, "SafeNone"));
+        Assert.Equal(["SD-DYNLOAD-004"], Ids(report, "UnsafeAuto"));
+        Assert.Equal(["SD-DYNLOAD-004"], Ids(report, "Computed"));
+        Assert.Contains("TypeNameHandling=Auto", report.Findings.Single(f => f.Method.Name == "UnsafeAuto").MatchedTarget);
+    }
+
+    [Fact]
+    public void ExpandedExfiltrationWebhooksAreReported()
+    {
+        var asm = new RawAssembly("Mod");
+        asm.Class("Fx", "Entry", c =>
+        {
+            void Text(string name, string value) => c.Method(name, il => { il.LoadString(asm.Str(value)); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
+            Text("DingTalk", "https://oapi.dingtalk.com/robot/send?access_token=abc");
+            Text("Feishu", "https://open.feishu.cn/open-apis/bot/v2/hook/123");
+            Text("Slack", "https://hooks.slack.com/services/T000/B000/XXX");
+        });
+
+        var report = Scan(asm);
+
+        Assert.Equal(["SD-EXFIL-001"], Ids(report, "DingTalk"));
+        Assert.Equal(["SD-EXFIL-001"], Ids(report, "Feishu"));
+        Assert.Equal(["SD-EXFIL-001"], Ids(report, "Slack"));
+    }
+
+    [Fact]
+    public void ReadOnlyCurrentProcessInspectionIsSplitAndGradedPerGame()
+    {
+        var asm = new RawAssembly("Mod");
+        var getCurrent = asm.Method(Rt, "System.Diagnostics", "Process", "GetCurrentProcess", Sig.Object);
+        var getMainModule = asm.Method(Rt, "System.Diagnostics", "Process", "get_MainModule", Sig.Object, instance: true);
+        var kill = asm.Method(Rt, "System.Diagnostics", "Process", "Kill", Sig.Void, instance: true);
+        asm.Class("Fx", "Entry", c =>
+        {
+            c.Method("SelfInspect", il => { il.Call(getCurrent); il.Call(getMainModule); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
+            c.Method("KillOther", il => { il.OpCode(ILOpCode.Ldnull); il.Call(kill); il.OpCode(ILOpCode.Ret); });
+        });
+
+        var root = Fixtures.NewRoot();
+        asm.Save(Path.Combine(root, "Mod.dll"));
+        var rules = Fixtures.LoadRules();
+        var duckovReq = Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "duckov");
+        duckovReq.GameProvidedReferences = ["System.Diagnostics"];
+        var psReq = Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "probably-stolen");
+        psReq.GameProvidedReferences = ["System.Diagnostics"];
+
+        var duckov = ScanEngine.Run(duckovReq, rules, "0.1.0");
+        var ps = ScanEngine.Run(psReq, rules, "0.1.0");
+
+        Assert.Equal(["SD-PROCESS-007"], Ids(duckov, "SelfInspect").Distinct());
+        Assert.Equal(["SD-PROCESS-002"], Ids(duckov, "KillOther"));
+        Assert.All(duckov.Findings.Where(f => f.Method.Name == "SelfInspect"), f => Assert.Equal("notice", f.Severity));
+        Assert.All(ps.Findings.Where(f => f.Method.Name == "SelfInspect"), f =>
+        {
+            Assert.Equal("critical", f.Severity);
+            Assert.Equal("refused", f.GameVerdict);
+        });
+    }
+
+    [Fact]
+    public void FormattedHttpUrlsInOpenUrlAreClassifiedAsNoticeWhileComputedOnesStayCritical()
+    {
+        var asm = new RawAssembly("Mod");
+        var open = asm.Method(Unity, "UnityEngine", "Application", "OpenURL", Sig.Void, instance: false, Sig.String);
+        var format = asm.Method(Rt, "System", "String", "Format", Sig.String, instance: false, Sig.String, Sig.Object);
+        asm.Class("Fx", "Entry", c =>
+        {
+            c.Method("FormattedHttps", il =>
+            {
+                il.LoadString(asm.Str("https://steamcommunity.com/sharedfiles/filedetails/?id={0}"));
+                il.LoadString(asm.Str("12345"));
+                il.Call(format);
+                il.Call(open);
+                il.OpCode(ILOpCode.Ret);
+            });
+            c.Method("FormattedPlaceholder", il =>
+            {
+                il.LoadString(asm.Str("{0}"));
+                il.OpCode(ILOpCode.Ldarg_0);
+                il.Call(format);
+                il.Call(open);
+                il.OpCode(ILOpCode.Ret);
+            }, parameters: p => p.AddParameter().Type().String(), parameterCount: 1);
+        });
+
+        var report = Scan(asm);
+
+        Assert.Equal(["SD-PROCESS-003"], Ids(report, "FormattedHttps"));
+        Assert.Equal(["SD-PROCESS-004"], Ids(report, "FormattedPlaceholder"));
+    }
 }

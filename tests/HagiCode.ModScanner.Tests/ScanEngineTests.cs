@@ -346,6 +346,23 @@ public class ScanEngineTests
     }
 
     [Fact]
+    public void LargeAssemblyAboveLegacy64MbLimitIsScannedViaStreaming()
+    {
+        var root = Fixtures.NewRoot();
+        var path = Fixtures.BuildDemo(Path.Combine(root, "LargeDemo.dll"));
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite))
+        {
+            fs.SetLength(68L * 1024 * 1024);
+        }
+
+        var report = Scan(Fixtures.Request(root, "declared", [Fixtures.Captured("LargeDemo.dll")]));
+
+        Assert.Equal("completed", report.Outcome);
+        Assert.Equal("complete", report.Coverage.Status);
+        Assert.Contains(report.Findings, f => f.RuleId == "SD-PROCESS-001");
+    }
+
+    [Fact]
     public void RequestWithAnUnsupportedSchemaFailsWithADiagnostic()
     {
         var root = Fixtures.NewRoot();
@@ -403,5 +420,27 @@ public class ScanEngineTests
         {
             Assert.True(finding.TryGetProperty(name, out _), "missing finding." + name);
         }
+    }
+
+    [Fact]
+    public void LibraryRoleTargetResolvesReferencesWithoutEmittingModFindings()
+    {
+        var root = Fixtures.NewRoot();
+        var dep = Fixtures.BuildDependency(Path.Combine(root, "Dep.dll"));
+        Fixtures.BuildUser(Path.Combine(root, "User.dll"), dep);
+        Fixtures.BuildDemo(Path.Combine(root, "Demo.dll"));
+
+        var request = Fixtures.Request(root, "discovered",
+        [
+            Fixtures.Captured("User.dll"),
+            new TargetInput { Path = "Dep.dll", Captured = true, Role = "library" },
+            new TargetInput { Path = "Demo.dll", Captured = true, Role = "library" },
+        ]);
+        var report = Scan(request);
+
+        Assert.Equal("completed", report.Outcome);
+        Assert.Equal("complete", report.Coverage.Status);
+        Assert.Empty(report.Findings);
+        Assert.Equal("library", report.Coverage.Targets.Single(t => t.Path == "Demo.dll").Role);
     }
 }

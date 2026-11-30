@@ -16,7 +16,7 @@ public class RulePackTests
     {
         var rules = Fixtures.LoadRules();
 
-        Assert.Equal("1.2.0", rules.RuleSetVersion);
+        Assert.Equal("1.4.0", rules.RuleSetVersion);
         Assert.Equal("process", rules.MappedCapability("probably-stolen", "SD-PROCESS-001"));
         Assert.Null(rules.MappedCapability("duckov", "SD-PROCESS-001"));
         Assert.Null(rules.MappedCapability("duckov", "SD-STEAM-001"));
@@ -77,6 +77,7 @@ public class RulePackTests
 
     [Theory]
     [InlineData("\"severity\":\"loud\"")]
+    [InlineData("\"gameSeverities\":{\"duckov\":\"loud\"}")]
     [InlineData("\"gameVerdicts\":{\"duckov\":\"banned\"}")]
     [InlineData("\"suppressedBy\":[\"SD-NOPE-001\"]")]
     [InlineData("\"kind\":\"heuristic\"")]
@@ -140,6 +141,16 @@ public class RulePackTests
             Assert.DoesNotContain(r.SuppressedBy, id => id.StartsWith("SD-CAPA-", StringComparison.Ordinal));
         });
         Assert.All(Fixtures.LoadRules().Rules.Where(r => !r.Id.StartsWith("SD-CAPA-", StringComparison.Ordinal)), r => Assert.Null(r.Source));
+    }
+
+    [Fact]
+    public void RejectsInvalidTrustedBundledResourceSha256()
+    {
+        var json = MinimalPack.Replace(
+            "\"trustedReferencePrefixes\":[\"System\"]",
+            "\"trustedReferencePrefixes\":[\"System\"],\"trustedBundledResourceSha256\":[\"not-a-sha256\"]");
+
+        Assert.Throws<RulePackException>(() => RulePack.Parse(json));
     }
 
     [Theory]

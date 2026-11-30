@@ -175,4 +175,101 @@ public class ObfuscationRuleTests
         Assert.Equal("SD-OBFUSC-004", finding.RuleId);
         Assert.Equal("Blob", finding.Method.Name);
     }
+
+    [Fact]
+    public void LargeResourcesAboveEntropyCapAreStreamScannedWithoutFullBuffering()
+    {
+        var largeOpaque = new byte[9 * 1024 * 1024];
+        new Random(42).NextBytes(largeOpaque.AsSpan(0, 512));
+
+        var largeDosPayload = new byte[9 * 1024 * 1024];
+        Encoding.ASCII.GetBytes("This program cannot be run in DOS mode").CopyTo(largeDosPayload, 65_520);
+
+        var asm = new RawAssembly("Mod");
+        asm.Resource("big.bin", largeOpaque);
+        asm.Resource("stub.dat", largeDosPayload);
+        asm.Class("Fx", "Entry", c => c.Method("Run", il => il.OpCode(System.Reflection.Metadata.ILOpCode.Ret)));
+
+        var report = ExecutionAndSteamRuleTests.Scan(asm);
+
+        Assert.Contains(report.Findings, f => f.RuleId == "SD-OBFUSC-002" && f.MatchedTarget.Contains("big.bin"));
+        Assert.Contains(report.Findings, f => f.RuleId == "SD-PAYLOAD-001" && f.MatchedTarget.Contains("stub.dat"));
+    }
+
+    [Fact]
+    public void PackedArchivesDdsMediaAndStaticLookupTablesAreDistinguishedAndGradedPerGame()
+    {
+        var zipPayload = WithHeader([(byte)'P', (byte)'K', 0x03, 0x04], 4096);
+        var ddsMedia = WithHeader([(byte)'D', (byte)'D', (byte)'S', (byte)' '], 4096);
+        // 875-byte table with entropy in (7.5, 7.75] (~7.58 bits/byte across 192 byte values) in <PrivateImplementationDetails>
+        var lookupTable = Enumerable.Range(0, 875).Select(i => (byte)(i % 192)).ToArray();
+
+        var asm = new RawAssembly("Mod");
+        asm.Resource("mod.assets.pak", zipPayload);
+        asm.Resource("portrait.dds", ddsMedia);
+        asm.Class("InitLoader_Sans_Protector_Type", "Loader", _ => { });
+        var smallTableType = asm.SizedStruct("<PrivateImplementationDetails>", "__StaticArray_875", 875);
+        asm.Class("<PrivateImplementationDetails>", "Lookup", c => c.DataField("Table", smallTableType, lookupTable));
+
+        var root = Fixtures.NewRoot();
+        asm.Save(Path.Combine(root, "Mod.dll"));
+        var rules = SuperDucky.Scanner.Rules.RulePack.Load(Path.Combine(AppContext.BaseDirectory, "built-in-rules.v1.json"));
+        var duckov = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "duckov"), rules, "0.1.0");
+        var ps = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "probably-stolen"), rules, "0.1.0");
+
+        Assert.DoesNotContain(duckov.Findings, f => f.MatchedTarget.Contains("portrait.dds"));
+        Assert.Contains(duckov.Findings, f => f.RuleId == "SD-OBFUSC-007" && f.Severity == "warning" && f.MatchedTarget.Contains("mod.assets.pak"));
+        Assert.Contains(ps.Findings, f => f.RuleId == "SD-OBFUSC-007" && f.Severity == "critical" && f.GameVerdict == "refused");
+        Assert.Contains(duckov.Findings, f => f.RuleId == "SD-OBFUSC-006" && f.MatchedTarget.Contains("Sans_Protector"));
+        Assert.Contains(duckov.Findings, f => f.RuleId == "SD-OBFUSC-008" && f.Severity == "notice" && f.MatchedTarget.Contains("Table"));
+    }
+
+    [Fact]
+    public void BundledFrameworkSeverityIsNoticeForDuckovAndCriticalForProbablyStolen()
+    {
+        var bundled = new RawAssembly("Mod");
+        bundled.Class("HarmonyLib", "Harmony", c => c.Method("PatchAll", il => il.OpCode(System.Reflection.Metadata.ILOpCode.Ret)));
+
+        var root = Fixtures.NewRoot();
+        bundled.Save(Path.Combine(root, "Mod.dll"));
+        var rules = Fixtures.LoadRules();
+        var duckov = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "duckov"), rules, "0.1.0");
+        var ps = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "probably-stolen"), rules, "0.1.0");
+
+        var duckovFinding = Assert.Single(duckov.Findings);
+        Assert.Equal("SD-PAYLOAD-002", duckovFinding.RuleId);
+        Assert.Equal("notice", duckovFinding.Severity);
+        Assert.Null(duckovFinding.GameVerdict);
+
+        var psFinding = Assert.Single(ps.Findings);
+        Assert.Equal("critical", psFinding.Severity);
+        Assert.Equal("refused", psFinding.GameVerdict);
+    }
+
+    [Fact]
+    public void EmbeddedPeDowngradesToBundledFrameworkOnlyWhenSha256Matches()
+    {
+        var trustedBytes = WithHeader([(byte)'M', (byte)'Z', 0x90, 0x00], 1024);
+        var fakeBytes = WithHeader([(byte)'M', (byte)'Z', 0x90, 0x01], 1024);
+        var trustedSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(trustedBytes)).ToLowerInvariant();
+
+        var asm = new RawAssembly("Mod");
+        asm.Resource("Mod.0Harmony.dll", trustedBytes);
+        asm.Resource("Fake.0Harmony.dll", fakeBytes);
+
+        var root = Fixtures.NewRoot();
+        asm.Save(Path.Combine(root, "Mod.dll"));
+
+        var rulesJson = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "built-in-rules.v1.json"))
+            .Replace("\"e96fc01100b6bbdc094b900efe47850cf97aa9df7c6a78cbe723b1decf5a506a\"", $"\"{trustedSha}\"");
+        var rules = SuperDucky.Scanner.Rules.RulePack.Parse(rulesJson);
+
+        var duckov = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "duckov"), rules, "0.1.0");
+        var ps = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "probably-stolen"), rules, "0.1.0");
+
+        Assert.Contains(duckov.Findings, f => f.RuleId == "SD-PAYLOAD-002" && f.Severity == "notice" && f.MatchedTarget.Contains("Mod.0Harmony.dll"));
+        Assert.Contains(duckov.Findings, f => f.RuleId == "SD-PAYLOAD-001" && f.Severity == "critical" && f.MatchedTarget.Contains("Fake.0Harmony.dll"));
+        Assert.DoesNotContain(duckov.Findings, f => f.RuleId == "SD-PAYLOAD-001" && f.MatchedTarget.Contains("Mod.0Harmony.dll"));
+        Assert.Contains(ps.Findings, f => f.RuleId == "SD-PAYLOAD-002" && f.Severity == "critical" && f.GameVerdict == "refused" && f.MatchedTarget.Contains("Mod.0Harmony.dll"));
+    }
 }

@@ -9,8 +9,8 @@ namespace SuperDucky.Scanner.Analysis;
 /// </summary>
 public static class ScanEngine
 {
-    public const long DefaultMaxAssemblyBytes = 64L * 1024 * 1024;
-    public const long HardMaxAssemblyBytes = 256L * 1024 * 1024;
+    public const long DefaultMaxAssemblyBytes = 256L * 1024 * 1024;
+    public const long HardMaxAssemblyBytes = 512L * 1024 * 1024;
     public const int MaxFindings = 5000;
     /// <summary>Dependency candidates beyond this count are not read; the gap is reported.</summary>
     public const int MaxDependencies = 256;
@@ -62,7 +62,8 @@ public static class ScanEngine
             foreach (var target in targets)
             {
                 var targetPath = target.Path ?? "";
-                var result = new TargetResult { Path = targetPath };
+                var isLibrary = string.Equals(target.Role, "library", StringComparison.OrdinalIgnoreCase);
+                var result = new TargetResult { Path = targetPath, Role = target.Role };
                 report.Coverage.Targets.Add(result);
 
                 if (!target.Captured)
@@ -77,15 +78,17 @@ public static class ScanEngine
                     continue;
                 }
 
-                var bytes = ReadStaged(root, targetPath, maxBytes, out var status, out var reason);
-                if (bytes is null)
+                using var stream = OpenStagedStream(root, targetPath, maxBytes, out var status, out var reason);
+                if (stream is null)
                 {
                     result.Status = status;
                     result.Reason = reason;
                     continue;
                 }
 
-                var inspection = AssemblyInspector.Inspect(bytes, rules);
+                var inspection = isLibrary
+                    ? AssemblyInspector.InspectReference(stream)
+                    : AssemblyInspector.Inspect(stream, rules);
                 result.Status = inspection.State switch
                 {
                     InspectionState.Analyzed => "analyzed",
@@ -209,15 +212,15 @@ public static class ScanEngine
                 continue;
             }
 
-            var bytes = ReadStaged(root, dependency.Path, maxBytes, out var status, out var reason);
-            if (bytes is null)
+            using var stream = OpenStagedStream(root, dependency.Path, maxBytes, out var status, out var reason);
+            if (stream is null)
             {
                 result.Status = status;
                 reasons.Add(new ReasonEntry { Code = "dependency-" + status, Path = result.Path, Detail = reason });
                 continue;
             }
 
-            var inspection = AssemblyInspector.InspectReference(bytes);
+            var inspection = AssemblyInspector.InspectReference(stream);
             if (inspection.State != InspectionState.Analyzed || inspection.AssemblyName is null)
             {
                 result.Status = inspection.State == InspectionState.Corrupt ? "corrupt" : "notManaged";
@@ -233,8 +236,8 @@ public static class ScanEngine
         return resolved;
     }
 
-    /// <summary>Reads a staged file after checking its path and size. Nothing outside the root is opened.</summary>
-    private static byte[]? ReadStaged(string root, string? relative, long maxBytes, out string status, out string? reason)
+    /// <summary>Opens a staged file as a read-only stream after checking its path and size. Nothing outside the root is opened.</summary>
+    private static Stream? OpenStagedStream(string root, string? relative, long maxBytes, out string status, out string? reason)
     {
         var path = StagedPath.Resolve(root, relative);
         if (path is null)
@@ -268,9 +271,18 @@ public static class ScanEngine
 
         try
         {
+            var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 64 * 1024, FileOptions.RandomAccess);
+            if (stream.Length > maxBytes)
+            {
+                stream.Dispose();
+                status = "tooLarge";
+                reason = "size-limit";
+                return null;
+            }
+
             status = "analyzed";
             reason = null;
-            return File.ReadAllBytes(path);
+            return stream;
         }
         catch (IOException)
         {
@@ -324,7 +336,7 @@ public static class ScanEngine
                 MatchedTarget = hit.MatchedTarget,
                 MetadataLocation = hit.MetadataLocation,
                 CapabilityComparison = Compare(rules, report.GameId, hit.Rule.Id, declaredKnown, declared),
-                Severity = hit.Rule.Severity,
+                Severity = hit.Rule.GameSeverities.GetValueOrDefault(report.GameId) ?? hit.Rule.Severity,
                 Tags = hit.Rule.Tags.Count == 0 ? null : hit.Rule.Tags.ToList(),
                 Source = hit.Rule.Source is null ? null : hit.Rule.Source.Name + ": " + hit.Rule.Source.Rule,
                 GameVerdict = hit.Rule.GameVerdicts.GetValueOrDefault(report.GameId),

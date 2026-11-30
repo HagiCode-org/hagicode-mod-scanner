@@ -79,6 +79,8 @@ public sealed class Rule
     public required IReadOnlyList<RuleMatch> Matches { get; init; }
     /// <summary>notice | warning | critical, or null when the pack does not grade the rule.</summary>
     public string? Severity { get; init; }
+    /// <summary>Optional gameId -> severity override when a game grades the rule differently from the default.</summary>
+    public IReadOnlyDictionary<string, string> GameSeverities { get; init; } = new Dictionary<string, string>();
     /// <summary>Rule IDs that win when they match the same instruction; this rule's hit is then dropped.</summary>
     public IReadOnlyList<string> SuppressedBy { get; init; } = Array.Empty<string>();
     /// <summary>gameId -> what that game's own loader does with the evidence: refused | retiring.</summary>
@@ -119,14 +121,16 @@ public sealed class RulePack
     /// <summary>Structural checks the Scanner implements. A heuristic rule names one of them.</summary>
     public static readonly IReadOnlySet<string> KnownDetectors = new HashSet<string>(StringComparer.Ordinal)
     {
-        "undecodable-method", "opaque-resource", "payload-resource", "opaque-field-data", "opaque-string",
-        "obfuscated-names", "obfuscator-marker", "bundled-framework", "calli", "pointer-signature",
-        "computed-reflection", "crypto-constants",
+        "undecodable-method", "opaque-resource", "packed-archive-resource", "payload-resource",
+        "opaque-field-data", "static-data-table", "opaque-string", "obfuscated-names",
+        "obfuscator-marker", "bundled-framework", "calli", "pointer-signature",
+        "computed-reflection", "crypto-constants", "unsafe-json-type-handling",
     };
 
     private static readonly Regex TagPattern = new(@"^(attack|mbc):[A-Za-z0-9.]+$", RegexOptions.CultureInvariant);
 
     private static readonly Regex IdPattern = new(@"^SD-[A-Z]+-\d{3}$", RegexOptions.CultureInvariant);
+    private static readonly Regex Sha256Pattern = new(@"^[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant);
 
     public required string RuleSetVersion { get; init; }
     public required IReadOnlyList<Rule> Rules { get; init; }
@@ -134,6 +138,8 @@ public sealed class RulePack
     public required IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> CapabilityMappings { get; init; }
     /// <summary>Framework assembly name prefixes the bundled reference set covers (name or name.*).</summary>
     public required IReadOnlyList<string> TrustedReferencePrefixes { get; init; }
+    /// <summary>Lowercase SHA-256 hex digests of unmodified third-party framework binaries that may be embedded as resources.</summary>
+    public IReadOnlySet<string> TrustedBundledResourceSha256 { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 
     public static RulePack Load(string path)
     {
@@ -184,6 +190,14 @@ public sealed class RulePack
             if (raw.Severity is not null && !KnownSeverities.Contains(raw.Severity))
                 throw new RulePackException($"rule {raw.Id} has an unknown severity {raw.Severity}");
 
+            var gameSeverities = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (gameId, severity) in raw.GameSeverities ?? new Dictionary<string, string>())
+            {
+                if (!KnownSeverities.Contains(severity))
+                    throw new RulePackException($"rule {raw.Id} has an unknown game severity {severity} for {gameId}");
+                gameSeverities[gameId] = severity;
+            }
+
             var verdicts = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var (gameId, verdict) in raw.GameVerdicts ?? new Dictionary<string, string>())
             {
@@ -230,6 +244,7 @@ public sealed class RulePack
                 Kind = kind,
                 Matches = matches,
                 Severity = raw.Severity,
+                GameSeverities = gameSeverities,
                 SuppressedBy = raw.SuppressedBy ?? new List<string>(),
                 GameVerdicts = verdicts,
                 Detector = raw.Detector,
@@ -261,12 +276,21 @@ public sealed class RulePack
         }
 
         var trusted = (file.TrustedReferencePrefixes ?? new List<string>()).ToList();
+        var trustedHashes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rawHash in file.TrustedBundledResourceSha256 ?? new List<string>())
+        {
+            if (string.IsNullOrWhiteSpace(rawHash) || !Sha256Pattern.IsMatch(rawHash))
+                throw new RulePackException($"trustedBundledResourceSha256 contains invalid SHA-256 hex {rawHash}");
+            trustedHashes.Add(rawHash.ToLowerInvariant());
+        }
+
         return new RulePack
         {
             RuleSetVersion = file.RuleSetVersion,
             Rules = rules,
             CapabilityMappings = mappings,
             TrustedReferencePrefixes = trusted,
+            TrustedBundledResourceSha256 = trustedHashes,
         };
     }
 
@@ -332,6 +356,7 @@ public sealed class RulePack
         public List<RuleFile>? Rules { get; set; }
         public Dictionary<string, Dictionary<string, string>>? CapabilityMappings { get; set; }
         public List<string>? TrustedReferencePrefixes { get; set; }
+        public List<string>? TrustedBundledResourceSha256 { get; set; }
     }
 
     private sealed class RuleFile
@@ -342,6 +367,7 @@ public sealed class RulePack
         public string? Kind { get; set; }
         public List<MatchFile>? Match { get; set; }
         public string? Severity { get; set; }
+        public Dictionary<string, string>? GameSeverities { get; set; }
         public List<string>? SuppressedBy { get; set; }
         public Dictionary<string, string>? GameVerdicts { get; set; }
         public string? Detector { get; set; }

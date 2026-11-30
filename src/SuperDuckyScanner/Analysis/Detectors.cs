@@ -1,8 +1,11 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
 using System.Text;
 using SuperDucky.Scanner.Rules;
 
@@ -62,31 +65,35 @@ internal sealed class Detectors
     private readonly IReadOnlyDictionary<string, List<Rule>> byDetector;
     private readonly IReadOnlyList<Rule> callRules;
     private readonly IReadOnlyList<Rule> stringRules;
+    private readonly IReadOnlySet<string> trustedBundledResourceSha256;
     private readonly MetadataReader reader;
+    private readonly Stream stream;
 
-    public Detectors(RulePack rules, MetadataReader reader)
+    public Detectors(RulePack rules, MetadataReader reader, Stream stream)
     {
         this.reader = reader;
+        this.stream = stream;
         byDetector = rules.Rules
             .Where(r => r.Kind == RuleKind.Heuristic)
             .GroupBy(r => r.Detector!, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         callRules = rules.Rules.Where(r => r.Kind == RuleKind.Call).ToList();
         stringRules = rules.Rules.Where(r => r.Kind == RuleKind.String).ToList();
+        trustedBundledResourceSha256 = rules.TrustedBundledResourceSha256;
     }
 
     public bool Has(string detector) => byDetector.ContainsKey(detector);
 
     public bool HasStringWork => stringRules.Count > 0 || Has("opaque-string");
 
-    public bool NeedsBodyAnalysis => Has("calli") || Has("computed-reflection") || HasStringWork;
+    public bool NeedsBodyAnalysis => Has("calli") || Has("computed-reflection") || Has("unsafe-json-type-handling") || HasStringWork;
 
     // ---------------------------------------------------------------- assembly level
 
     public void AssemblyLevel(PEReader pe, List<RawHit> hits)
     {
-        if (Has("opaque-resource") || Has("payload-resource")) ManifestResources(pe, hits);
-        if (Has("opaque-field-data") || Has("payload-resource") || Has("crypto-constants")) FieldData(pe, hits);
+        if (Has("opaque-resource") || Has("packed-archive-resource") || Has("payload-resource")) ManifestResources(pe, hits);
+        if (Has("opaque-field-data") || Has("static-data-table") || Has("payload-resource") || Has("crypto-constants")) FieldData(pe, hits);
         if (Has("obfuscated-names")) ObfuscatedNames(hits);
         if (Has("obfuscator-marker")) ObfuscatorMarkers(hits);
         if (Has("bundled-framework")) BundledFramework(hits);
@@ -94,14 +101,25 @@ internal sealed class Detectors
 
     private void ManifestResources(PEReader pe, List<RawHit> hits)
     {
+        var cor = pe.PEHeaders.CorHeader;
+        if (cor is null || cor.ResourcesDirectory.Size == 0) return;
+        if (!TryResolveSectionOffset(pe.PEHeaders, cor.ResourcesDirectory.RelativeVirtualAddress, out var dirOffset, out var sectionRemaining))
+            return;
+
+        var available = Math.Min(sectionRemaining, Math.Max(0L, stream.Length - dirOffset));
+        if (available < 4) return;
+
         foreach (var handle in reader.ManifestResources)
         {
             var resource = reader.GetManifestResource(handle);
             if (!resource.Implementation.IsNil) continue;
+            var offset = resource.Offset;
+            if (offset < 0 || offset + 4 > available) continue;
+            if (!TryReadInt32(dirOffset + offset, out var length) || length <= 0 || offset + 4 + length > available)
+                continue;
+
             var name = SafeString(resource.Name);
-            var data = ReadResource(pe, resource.Offset);
-            if (data is null || data.Length == 0) continue;
-            BlobFindings("resource:" + name, "ManifestResource:" + name, data, "opaque-resource", hits);
+            InspectStreamBlob("resource:" + name, "ManifestResource:" + name, dirOffset + offset + 4, length, "opaque-resource", hits);
         }
     }
 
@@ -116,28 +134,32 @@ internal sealed class Detectors
             var size = FieldDataSize(field);
             if (size < (Has("crypto-constants") ? CryptoTableMinBytes : OpaqueMinBytes)) continue;
 
-            byte[]? data;
-            try
-            {
-                var block = pe.GetSectionData(rva);
-                if (block.Length < size) continue;
-                data = block.GetContent(0, size).ToArray();
-            }
-            catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException or InvalidOperationException)
-            {
+            if (!TryResolveSectionOffset(pe.PEHeaders, rva, out var fieldOffset, out var sectionRemaining))
                 continue;
-            }
+            if (size > sectionRemaining || fieldOffset + size > stream.Length)
+                continue;
 
             var declaring = MetadataNames.TypeName(reader, field.GetDeclaringType());
             var name = declaring + "." + SafeString(field.Name);
-            if (Has("crypto-constants"))
-            {
-                foreach (var algorithm in CryptoTables.Find(data))
-                    Emit("crypto-constants", hits, algorithm + " constants in field-data:" + name + " (" + data.Length + " bytes)", "FieldDefinition:" + TokenHex(handle));
-            }
+            var location = "FieldDefinition:" + TokenHex(handle);
 
-            if (size < OpaqueMinBytes) continue;
-            BlobFindings("field-data:" + name, "FieldDefinition:" + TokenHex(handle), data, "opaque-field-data", hits);
+            if (size <= OpaqueMaxAnalyzedBytes)
+            {
+                var data = ReadExact(fieldOffset, size);
+                if (data is null) continue;
+                if (Has("crypto-constants"))
+                {
+                    foreach (var algorithm in CryptoTables.Find(data))
+                        Emit("crypto-constants", hits, algorithm + " constants in field-data:" + name + " (" + data.Length + " bytes)", location);
+                }
+
+                if (size < OpaqueMinBytes) continue;
+                BlobFindings("field-data:" + name, location, data, "opaque-field-data", hits);
+            }
+            else if (size >= OpaqueMinBytes)
+            {
+                InspectStreamBlob("field-data:" + name, location, fieldOffset, size, "opaque-field-data", hits);
+            }
         }
     }
 
@@ -158,24 +180,59 @@ internal sealed class Detectors
         }
     }
 
+    private void InspectStreamBlob(string target, string location, long fileOffset, int length, string opaqueDetector, List<RawHit> hits)
+    {
+        if (length <= OpaqueMaxAnalyzedBytes)
+        {
+            var data = ReadExact(fileOffset, length);
+            if (data is not null) BlobFindings(target, location, data, opaqueDetector, hits);
+            return;
+        }
+
+        // Large blobs (> 8 MB) skip entropy calculation and full-array allocation; only inspect the header
+        // and stream-scan for the DOS stub marker so media-heavy assemblies do not spike memory.
+        var head = ReadExact(fileOffset, Math.Min(length, 4096));
+        if (head is null) return;
+        if (IsExecutableHeader(head) || StreamContainsAscii(fileOffset, length, "This program cannot be run in DOS mode"))
+        {
+            EmitExecutableResource(target, location, length, () => TryHashStreamRange(fileOffset, length), hits);
+        }
+        else if (!IsKnownMedia(head) && length >= OpaqueMinBytes)
+        {
+            var detector = opaqueDetector == "opaque-resource" && Has("packed-archive-resource") && IsPackedArchive(target, head)
+                ? "packed-archive-resource"
+                : opaqueDetector;
+            Emit(detector, hits, target + " (" + length + " bytes, unknown format)", location);
+        }
+    }
+
     private void BlobFindings(string target, string location, byte[] data, string opaqueDetector, List<RawHit> hits)
     {
         if (IsExecutableHeader(data) || ContainsAscii(data, "This program cannot be run in DOS mode"))
         {
-            Emit("payload-resource", hits, target + " (embedded executable, " + data.Length + " bytes)", location);
+            EmitExecutableResource(
+                target,
+                location,
+                data.Length,
+                () => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant(),
+                hits);
         }
         else if (!IsKnownMedia(data) && data.Length >= OpaqueMinBytes)
         {
             if (data.Length > OpaqueMaxAnalyzedBytes)
             {
-                Emit(opaqueDetector, hits, target + " (" + data.Length + " bytes, unknown format)", location);
+                var detector = opaqueDetector == "opaque-resource" && Has("packed-archive-resource") && IsPackedArchive(target, data)
+                    ? "packed-archive-resource"
+                    : opaqueDetector;
+                Emit(detector, hits, target + " (" + data.Length + " bytes, unknown format)", location);
             }
             else
             {
                 var entropy = Entropy(data);
                 if (entropy > OpaqueEntropyBits)
                 {
-                    Emit(opaqueDetector, hits,
+                    var detector = ResolveSmallBlobDetector(target, data, entropy, opaqueDetector);
+                    Emit(detector, hits,
                         target + " (" + data.Length + " bytes, entropy " + entropy.ToString("0.00", CultureInfo.InvariantCulture) + " bits/byte, unknown format)",
                         location);
                 }
@@ -183,23 +240,164 @@ internal sealed class Detectors
         }
     }
 
-    private static byte[]? ReadResource(PEReader pe, long offset)
+    private void EmitExecutableResource(string target, string location, int length, Func<string?> sha256Factory, List<RawHit> hits)
     {
+        // Only embedded resources matching a verified SHA-256 digest in the rule pack downgrade to
+        // bundled-framework; checking the name alone would let a renamed payload masquerade as 0Harmony.
+        if (target.StartsWith("resource:", StringComparison.Ordinal)
+            && Has("bundled-framework")
+            && trustedBundledResourceSha256.Count > 0)
+        {
+            var sha = sha256Factory();
+            if (sha is not null && trustedBundledResourceSha256.Contains(sha))
+            {
+                Emit("bundled-framework", hits, $"{target} (verified bundled framework PE, sha256:{sha[..12]}, {length} bytes)", location);
+                return;
+            }
+        }
+
+        Emit("payload-resource", hits, target + " (embedded executable, " + length + " bytes)", location);
+    }
+
+    private string? TryHashStreamRange(long fileOffset, int length)
+    {
+        if (length < 0 || fileOffset < 0 || fileOffset + length > stream.Length) return null;
+        const int chunkSize = 64 * 1024;
+        var buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         try
         {
-            var cor = pe.PEHeaders.CorHeader;
-            if (cor is null || cor.ResourcesDirectory.Size == 0) return null;
-            var block = pe.GetSectionData(cor.ResourcesDirectory.RelativeVirtualAddress);
-            if (block.Length == 0 || offset < 0 || offset + 4 > block.Length) return null;
-            var blob = block.GetReader();
-            blob.Offset = (int)offset;
-            var length = blob.ReadInt32();
-            if (length < 0 || length > blob.RemainingBytes) return null;
-            return blob.ReadBytes(length);
+            stream.Position = fileOffset;
+            var remaining = length;
+            while (remaining > 0)
+            {
+                var read = ReadAtMost(buffer.AsSpan(0, Math.Min(chunkSize, remaining)));
+                if (read == 0) return null;
+                hasher.AppendData(buffer, 0, read);
+                remaining -= read;
+            }
+            return Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
         }
-        catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException or InvalidOperationException)
+        finally
         {
-            return null;
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private string ResolveSmallBlobDetector(string target, byte[] data, double entropy, string opaqueDetector)
+    {
+        if (opaqueDetector == "opaque-resource" && Has("packed-archive-resource") && IsPackedArchive(target, data))
+            return "packed-archive-resource";
+        if (opaqueDetector == "opaque-field-data" && Has("static-data-table")
+            && target.StartsWith("field-data:<PrivateImplementationDetails>", StringComparison.Ordinal)
+            && data.Length < 4096 && entropy <= 7.75)
+            return "static-data-table";
+        return opaqueDetector;
+    }
+
+    private static bool IsPackedArchive(string target, byte[] d) =>
+        StartsWith(d, "PK\u0003\u0004")
+        || (d.Length >= 3 && d[0] == 0x1F && d[1] == 0x8B && d[2] == 0x08)
+        || (target.StartsWith("resource:costura.", StringComparison.OrdinalIgnoreCase)
+            && target.EndsWith(".compressed", StringComparison.OrdinalIgnoreCase));
+
+    private static bool TryResolveSectionOffset(PEHeaders headers, int rva, out long fileOffset, out int remainingInSection)
+    {
+        foreach (var section in headers.SectionHeaders)
+        {
+            var start = section.VirtualAddress;
+            var virtualExtent = Math.Max(section.VirtualSize, section.SizeOfRawData);
+            if (rva >= start && (long)rva < (long)start + virtualExtent)
+            {
+                var delta = rva - start;
+                if (delta < 0 || delta >= section.SizeOfRawData)
+                {
+                    fileOffset = 0;
+                    remainingInSection = 0;
+                    return false;
+                }
+
+                fileOffset = (long)section.PointerToRawData + delta;
+                remainingInSection = section.SizeOfRawData - delta;
+                return fileOffset >= 0;
+            }
+        }
+
+        fileOffset = 0;
+        remainingInSection = 0;
+        return false;
+    }
+
+    private bool TryReadInt32(long fileOffset, out int value)
+    {
+        Span<byte> buf = stackalloc byte[4];
+        stream.Position = fileOffset;
+        var read = ReadAtMost(buf);
+        if (read < 4)
+        {
+            value = 0;
+            return false;
+        }
+        value = BinaryPrimitives.ReadInt32LittleEndian(buf);
+        return true;
+    }
+
+    private byte[]? ReadExact(long fileOffset, int length)
+    {
+        if (length < 0 || fileOffset < 0 || fileOffset + length > stream.Length) return null;
+        var buffer = new byte[length];
+        stream.Position = fileOffset;
+        return ReadAtMost(buffer) == length ? buffer : null;
+    }
+
+    private int ReadAtMost(Span<byte> destination)
+    {
+        var total = 0;
+        while (total < destination.Length)
+        {
+            var read = stream.Read(destination[total..]);
+            if (read == 0) break;
+            total += read;
+        }
+        return total;
+    }
+
+    private bool StreamContainsAscii(long fileOffset, int length, string ascii)
+    {
+        var needle = Encoding.ASCII.GetBytes(ascii);
+        if (length < needle.Length) return false;
+
+        const int chunkSize = 64 * 1024;
+        var overlap = needle.Length - 1;
+        var buffer = ArrayPool<byte>.Shared.Rent(chunkSize + overlap);
+        try
+        {
+            stream.Position = fileOffset;
+            var remaining = length;
+            var carry = 0;
+            while (remaining > 0)
+            {
+                var toRead = Math.Min(chunkSize, remaining);
+                var read = ReadAtMost(buffer.AsSpan(carry, toRead));
+                if (read == 0) break;
+                var total = carry + read;
+                if (buffer.AsSpan(0, total).IndexOf(needle) >= 0) return true;
+                remaining -= read;
+                if (remaining > 0 && total >= overlap)
+                {
+                    Buffer.BlockCopy(buffer, total - overlap, buffer, 0, overlap);
+                    carry = overlap;
+                }
+                else
+                {
+                    carry = 0;
+                }
+            }
+            return false;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -300,6 +498,7 @@ internal sealed class Detectors
         if (ObfuscatorMarkerTypes.Contains(name, StringComparer.Ordinal)) return true;
         if (name == "PoweredByAttribute" && ns.StartsWith("SmartAssembly", StringComparison.Ordinal)) return true;
         var full = ns.Length == 0 ? name : ns + "." + name;
+        if (full.Contains("Sans_Protector", StringComparison.Ordinal)) return true;
         return ObfuscatorMarkerNamespaces.Any(p => full.StartsWith(p, StringComparison.Ordinal));
     }
 
@@ -416,6 +615,7 @@ internal sealed class Detectors
                     break;
                 case 0x28 or 0x6F:
                     if (Has("computed-reflection")) Reflection(body, i, method, hits);
+                    if (Has("unsafe-json-type-handling")) UnsafeJsonTypeHandling(body, i, method, hits);
                     break;
             }
         }
@@ -453,6 +653,56 @@ internal sealed class Detectors
 
         if (Has("opaque-string") && value.Length >= OpaqueStringChars && IsBase64Alphabet(value))
             Emit("opaque-string", hits, value.Length + "-character base64 constant", method.Token, method, ins.Offset);
+    }
+
+    // ---------------------------------------------------------------- unsafe JSON deserialization
+
+    private void UnsafeJsonTypeHandling(BodyAnalysis body, int index, MethodInfoRef method, List<RawHit> hits)
+    {
+        var ins = body.Instructions[index];
+        var call = CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(ins.Operand));
+        if (call is null || !call.HasThis || call.Parameters.Count != 1 || call.MethodName != "set_TypeNameHandling")
+            return;
+        if (call.TypeName is not ("Newtonsoft.Json.JsonSerializerSettings" or "Newtonsoft.Json.JsonSerializer"))
+            return;
+
+        var producer = body.ResolveThroughLocals(body.FindProducer(index, 1, 2));
+        if (producer >= 0 && TryInt32Constant(body.Instructions[producer], out var value))
+        {
+            // TypeNameHandling.None (0) disables type metadata and is safe.
+            if (value == 0) return;
+            var mode = value switch
+            {
+                1 => "Objects",
+                2 => "Arrays",
+                3 => "All",
+                4 => "Auto",
+                _ => value.ToString(CultureInfo.InvariantCulture),
+            };
+            Emit("unsafe-json-type-handling", hits, call.TypeName + ".TypeNameHandling=" + mode, method.Token, method, ins.Offset);
+            return;
+        }
+
+        Emit("unsafe-json-type-handling", hits, call.TypeName + ".set_TypeNameHandling", method.Token, method, ins.Offset);
+    }
+
+    private static bool TryInt32Constant(IlWalker.Instruction ins, out int value)
+    {
+        switch (ins.Code)
+        {
+            case >= 0x16 and <= 0x1E:
+                value = ins.Code - 0x16;
+                return true;
+            case 0x15:
+                value = -1;
+                return true;
+            case 0x1F or 0x20:
+                value = ins.Operand;
+                return true;
+            default:
+                value = 0;
+                return false;
+        }
     }
 
     // ---------------------------------------------------------------- reflection
@@ -803,6 +1053,7 @@ internal sealed class Detectors
         if (StartsWith(d, "BSJB") || StartsWith(d, "Microsoft C/C++ MSF 7.00")) return true;
         if (StartsWith(d, "\0\u0001\0\0") || StartsWith(d, "OTTO") || StartsWith(d, "true") || StartsWith(d, "wOFF") || StartsWith(d, "wOF2")) return true;
         if (StartsWith(d, "UnityFS")) return true;
+        if (StartsWith(d, "DDS ")) return true;
         if (StartsWith(d, "fLaC") || (d.Length > 8 && d[4] == 102 && d[5] == 116 && d[6] == 121 && d[7] == 112)) return true;
         if (d.Length > 4 && d[0] == 26 && d[1] == 69 && d[2] == 223 && d[3] == 163) return true;
         if (d.Length > 2 && ((d[0] == 0xFF && d[1] == 0xFE) || (d[0] == 0xFE && d[1] == 0xFF))) return true;

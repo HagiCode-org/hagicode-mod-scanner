@@ -8,6 +8,7 @@ namespace SuperDucky.Host.Paths;
 internal static class FileAccessSession
 {
     private const int MaxReadBytes = 64 * 1024 * 1024;
+    private const long MaxDigestBytes = 512L * 1024 * 1024;
 
     public static int Run(string root)
     {
@@ -44,10 +45,10 @@ internal static class FileAccessSession
                             Write(new { names = folder.List(relative) });
                             break;
                         case "read":
-                            Write(new { bytes = folder.Read(relative, ReadLimit(request), hold) });
+                            Write(new { bytes = folder.Read(relative, ReadLimit(request, MaxReadBytes), hold) });
                             break;
                         case "digest":
-                            var (sha256, length) = folder.Digest(relative, ReadLimit(request), hold);
+                            var (sha256, length) = folder.Digest(relative, ReadLimit(request, MaxDigestBytes), hold);
                             Write(new { sha256, length });
                             break;
                         default:
@@ -74,9 +75,9 @@ internal static class FileAccessSession
 
     private static void Write<T>(T response) => Console.WriteLine(JsonSerializer.Serialize(response));
 
-    private static int ReadLimit(JsonElement request)
+    private static long ReadLimit(JsonElement request, long ceiling)
     {
-        int maxBytes = request.GetProperty("maxBytes").GetInt32();
-        return maxBytes is >= 0 and <= MaxReadBytes ? maxBytes : throw new JsonException();
+        long maxBytes = request.GetProperty("maxBytes").GetInt64();
+        return maxBytes is >= 0 && maxBytes <= ceiling ? maxBytes : throw new JsonException();
     }
 }

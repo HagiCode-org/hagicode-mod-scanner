@@ -50,29 +50,25 @@ internal sealed class InspectionResult
 internal static class AssemblyInspector
 {
     public static InspectionResult Inspect(byte[] bytes, RulePack rules) =>
-        InspectImage(bytes, rules);
+        InspectImage(new MemoryStream(bytes, writable: false), rules, leaveOpen: false);
+
+    public static InspectionResult Inspect(Stream stream, RulePack rules) =>
+        InspectImage(stream, rules, leaveOpen: true);
 
     public static InspectionResult InspectReference(byte[] bytes) =>
-        InspectImage(bytes, rules: null);
+        InspectImage(new MemoryStream(bytes, writable: false), rules: null, leaveOpen: false);
 
-    private static InspectionResult InspectImage(byte[] bytes, RulePack? rules)
+    public static InspectionResult InspectReference(Stream stream) =>
+        InspectImage(stream, rules: null, leaveOpen: true);
+
+    private static InspectionResult InspectImage(Stream stream, RulePack? rules, bool leaveOpen)
     {
-        // PEReader parses its headers lazily, so the first header access (HasMetadata) can throw too.
-        PEReader pe;
-        bool hasMetadata;
         try
         {
-            pe = new PEReader(new MemoryStream(bytes, writable: false));
-            hasMetadata = pe.HasMetadata;
-        }
-        catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or IOException)
-        {
-            return InspectionResult.Failed(InspectionState.Corrupt, "not-a-pe-image");
-        }
-
-        using (pe)
-        {
-            if (!hasMetadata)
+            // PEReader parses its headers lazily, so the first header access (HasMetadata) can throw too.
+            var options = leaveOpen ? PEStreamOptions.LeaveOpen : PEStreamOptions.Default;
+            using var pe = new PEReader(stream, options);
+            if (!pe.HasMetadata)
             {
                 return InspectionResult.Failed(InspectionState.NotManaged, "native-image");
             }
@@ -95,11 +91,19 @@ internal static class AssemblyInspector
                 return InspectionResult.Failed(InspectionState.Corrupt, "metadata-unreadable");
             }
 
-            return InspectMetadata(pe, reader, rules);
+            return InspectMetadata(pe, stream, reader, rules);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or IOException)
+        {
+            return InspectionResult.Failed(InspectionState.Corrupt, "not-a-pe-image");
+        }
+        finally
+        {
+            if (!leaveOpen) stream.Dispose();
         }
     }
 
-    private static InspectionResult InspectMetadata(PEReader pe, MetadataReader reader, RulePack rules)
+    private static InspectionResult InspectMetadata(PEReader pe, Stream stream, MetadataReader reader, RulePack rules)
     {
         var module = reader.GetModuleDefinition();
         var names = MetadataNames.Instance;
@@ -116,7 +120,7 @@ internal static class AssemblyInspector
 
         var pinvokeRules = rules.Rules.Where(r => r.Kind == RuleKind.PInvoke).ToList();
         var callRules = rules.Rules.Where(r => r.Kind == RuleKind.Call).ToList();
-        var detectors = new Detectors(rules, reader);
+        var detectors = new Detectors(rules, reader, stream);
 
         detectors.AssemblyLevel(pe, hits);
         detectors.PointerFields(hits);
@@ -197,7 +201,7 @@ internal static class AssemblyInspector
                 var index = i;
                 foreach (var rule in callRules)
                 {
-                    if (!CallMatching.Matches(rule, call, () => FirstStringArgument(Body(), index, call, ins))) continue;
+                    if (!CallMatching.Matches(rule, call, () => FirstStringArgument(reader, Body(), index, call, ins))) continue;
                     hits.Add(new RawHit
                     {
                         Rule = rule,
@@ -229,15 +233,46 @@ internal static class AssemblyInspector
     }
 
     /// <summary>The literal text of a call's first string argument, or null when it is not a literal the Scanner can see.</summary>
-    private static string? FirstStringArgument(BodyAnalysis body, int index, CallTarget call, IlWalker.Instruction ins)
+    private static string? FirstStringArgument(MetadataReader reader, BodyAnalysis body, int index, CallTarget call, IlWalker.Instruction ins)
     {
         var total = call.Parameters.Count + (call.HasThis && ins.Code != 0x73 ? 1 : 0);
         var argument = call.HasThis && ins.Code != 0x73 ? 1 : 0;
-        var producer = body.FindProducer(index, argument, total);
-        if (producer < 0 || !BodyAnalysis.IsLdstr(body.Instructions[producer])) return null;
+        var producer = body.ResolveThroughLocals(body.FindProducer(index, argument, total));
+        if (producer < 0) return null;
+
+        var prodIns = body.Instructions[producer];
+        if (BodyAnalysis.IsLdstr(prodIns))
+        {
+            return SafeUserString(body, prodIns);
+        }
+
+        // Handle simple static string.Format("https://...", x) and string.Concat("https://...", x) prefixes.
+        if (prodIns.Code is 0x28 or 0x6F)
+        {
+            var nested = CallMatching.ResolveCall(reader, MetadataTokens.EntityHandle(prodIns.Operand));
+            if (nested is { TypeName: "System.String", MethodName: "Format" or "Concat", HasThis: false }
+                && nested.Parameters.Count > 0)
+            {
+                var argIdx = nested.MethodName == "Format" && nested.Parameters[0] == "System.IFormatProvider" ? 1 : 0;
+                if (argIdx < nested.Parameters.Count && nested.Parameters[argIdx] is "System.String" or "System.Object")
+                {
+                    var inner = body.ResolveThroughLocals(body.FindProducer(producer, argIdx, nested.Parameters.Count));
+                    if (inner >= 0 && BodyAnalysis.IsLdstr(body.Instructions[inner]))
+                    {
+                        return SafeUserString(body, body.Instructions[inner]);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? SafeUserString(BodyAnalysis body, IlWalker.Instruction ins)
+    {
         try
         {
-            return body.UserString(body.Instructions[producer]);
+            return body.UserString(ins);
         }
         catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException)
         {
