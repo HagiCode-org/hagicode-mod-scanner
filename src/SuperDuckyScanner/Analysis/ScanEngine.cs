@@ -86,16 +86,20 @@ public static class ScanEngine
                     continue;
                 }
 
-                var inspection = isLibrary
-                    ? AssemblyInspector.InspectReference(stream)
-                    : AssemblyInspector.Inspect(stream, rules);
+                // A byte-identical copy of a verified binary is trusted as one component instead of being read again.
+                var known = isLibrary ? null : FindAllowlisted(stream, rules);
+                var inspection = known is not null
+                    ? InspectKnown(stream, known)
+                    : isLibrary
+                        ? AssemblyInspector.InspectReference(stream)
+                        : AssemblyInspector.Inspect(stream, rules);
                 result.Status = inspection.State switch
                 {
                     InspectionState.Analyzed => "analyzed",
                     InspectionState.Corrupt => "corrupt",
                     _ => "notManaged",
                 };
-                result.Reason = inspection.Reason;
+                result.Reason = known is not null && inspection.State == InspectionState.Analyzed ? "allowlisted:" + known.Id : inspection.Reason;
                 result.MethodsAnalyzed = inspection.MethodsAnalyzed;
                 result.MethodsSkipped = inspection.MethodsSkipped;
                 if (inspection.State != InspectionState.Analyzed) continue;
@@ -103,6 +107,17 @@ public static class ScanEngine
                 foreach (var token in inspection.UndecodableMethodTokens)
                 {
                     reasons.Add(new ReasonEntry { Code = "method-il-undecodable", Path = targetPath, Detail = token });
+                }
+
+                if (inspection.NativeMethodBodies > 0)
+                {
+                    reasons.Add(new ReasonEntry { Code = "method-native-body", Path = targetPath, Detail = inspection.NativeMethodBodies.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+                }
+
+                if (inspection.UnreadableImportTokens.Count > 0)
+                {
+                    // One entry per assembly: a mixed-mode assembly can have thousands of them.
+                    reasons.Add(new ReasonEntry { Code = "pinvoke-import-unreadable", Path = targetPath, Detail = inspection.UnreadableImportTokens.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) });
                 }
 
                 // Obfuscation, packed payloads and undecodable code mean the Scanner cannot see everything this
@@ -236,6 +251,29 @@ public static class ScanEngine
         return resolved;
     }
 
+    /// <summary>The allowlist entry whose SHA-256 equals the whole staged file, or null. Leaves the stream at its start.</summary>
+    private static AllowlistEntry? FindAllowlisted(Stream stream, RulePack rules)
+    {
+        if (rules.Allowlist.Count == 0 || !stream.CanSeek) return null;
+        stream.Position = 0;
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+        stream.Position = 0;
+        return rules.Allowlist.GetValueOrDefault(sha);
+    }
+
+    /// <summary>Reads only the assembly's identity. The findings are the entry's one reported rule, if it names one.</summary>
+    private static InspectionResult InspectKnown(Stream stream, AllowlistEntry entry)
+    {
+        var inspection = AssemblyInspector.InspectReference(stream);
+        if (inspection.State == InspectionState.Analyzed && entry.ReportAs is not null)
+        {
+            var label = entry.Version is null ? entry.Name : entry.Name + " " + entry.Version;
+            inspection.Hits.Add(AllowlistHit.For(entry, "allowlisted assembly " + entry.Id + ": " + label, "Assembly"));
+        }
+
+        return inspection;
+    }
+
     /// <summary>Opens a staged file as a read-only stream after checking its path and size. Nothing outside the root is opened.</summary>
     private static Stream? OpenStagedStream(string root, string? relative, long maxBytes, out string status, out string? reason)
     {
@@ -336,10 +374,10 @@ public static class ScanEngine
                 MatchedTarget = hit.MatchedTarget,
                 MetadataLocation = hit.MetadataLocation,
                 CapabilityComparison = Compare(rules, report.GameId, hit.Rule.Id, declaredKnown, declared),
-                Severity = hit.Rule.GameSeverities.GetValueOrDefault(report.GameId) ?? hit.Rule.Severity,
+                Severity = hit.Loose ? "notice" : hit.Rule.GameSeverities.GetValueOrDefault(report.GameId) ?? hit.Rule.Severity,
                 Tags = hit.Rule.Tags.Count == 0 ? null : hit.Rule.Tags.ToList(),
                 Source = hit.Rule.Source is null ? null : hit.Rule.Source.Name + ": " + hit.Rule.Source.Rule,
-                GameVerdict = hit.Rule.GameVerdicts.GetValueOrDefault(report.GameId),
+                GameVerdict = hit.Loose ? null : hit.Rule.GameVerdicts.GetValueOrDefault(report.GameId),
             };
         })
         .OrderBy(f => f.Assembly, StringComparer.Ordinal)

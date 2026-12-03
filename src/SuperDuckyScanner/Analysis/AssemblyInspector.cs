@@ -6,6 +6,21 @@ using SuperDucky.Scanner.Rules;
 
 namespace SuperDucky.Scanner.Analysis;
 
+internal static class AllowlistHit
+{
+    /// <summary>The single finding an allowlisted binary leaves behind, so the game's verdict on it is kept.</summary>
+    public static RawHit For(AllowlistEntry entry, string matchedTarget, string metadataLocation) => new()
+    {
+        Rule = entry.ReportAs!,
+        DeclaringType = "",
+        MethodName = "",
+        MethodSignature = "",
+        MethodToken = "",
+        MatchedTarget = matchedTarget,
+        MetadataLocation = metadataLocation,
+    };
+}
+
 /// <summary>A rule match before the engine adds the game's capability comparison.</summary>
 internal sealed class RawHit
 {
@@ -17,6 +32,8 @@ internal sealed class RawHit
     public int? IlOffset { get; init; }
     public required string MatchedTarget { get; init; }
     public string? MetadataLocation { get; init; }
+    /// <summary>A word-boundary string rule matched only inside a longer word: reported as a notice, with no game verdict.</summary>
+    public bool Loose { get; init; }
 }
 
 internal enum InspectionState
@@ -37,6 +54,10 @@ internal sealed class InspectionResult
     public int MethodsAnalyzed { get; init; }
     public int MethodsSkipped { get; init; }
     public List<string> UndecodableMethodTokens { get; init; } = new();
+    /// <summary>Tokens of P/Invoke declarations whose import could not be read; the rest of the assembly was analyzed.</summary>
+    public List<string> UnreadableImportTokens { get; init; } = new();
+    /// <summary>Methods whose body is native machine code, not IL. They are not analyzed and not counted as undecodable.</summary>
+    public int NativeMethodBodies { get; init; }
     public List<RawHit> Hits { get; init; } = new();
 
     public static InspectionResult Failed(InspectionState state, string reason) =>
@@ -79,10 +100,13 @@ internal static class AssemblyInspector
                 reader = pe.GetMetadataReader();
                 if (rules is null)
                 {
+                    var referenceModule = reader.GetModuleDefinition();
                     return new InspectionResult
                     {
                         State = InspectionState.Analyzed,
                         AssemblyName = reader.IsAssembly ? reader.GetString(reader.GetAssemblyDefinition().Name) : null,
+                        ModuleName = reader.GetString(referenceModule.Name),
+                        ModuleMvid = reader.GetGuid(referenceModule.Mvid).ToString(),
                     };
                 }
             }
@@ -113,6 +137,8 @@ internal static class AssemblyInspector
 
         var hits = new List<RawHit>();
         var undecodable = new List<string>();
+        var unreadableImports = new List<string>();
+        var nativeBodies = 0;
         var instructions = new List<IlWalker.Instruction>();
         var branchTargets = new HashSet<int>();
         var analyzed = 0;
@@ -135,10 +161,25 @@ internal static class AssemblyInspector
 
             if (method.Attributes.HasFlag(MethodAttributes.PinvokeImpl))
             {
-                var import = method.GetImport();
-                var moduleName = reader.GetString(reader.GetModuleReference(import.Module).Name);
-                var entry = reader.GetString(import.Name);
-                foreach (var rule in pinvokeRules)
+                string moduleName;
+                string entry;
+                try
+                {
+                    var import = method.GetImport();
+                    moduleName = reader.GetString(reader.GetModuleReference(import.Module).Name);
+                    entry = reader.GetString(import.Name);
+                }
+                catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or ArgumentOutOfRangeException)
+                {
+                    // Mixed-mode (C++/CLI) assemblies can carry an import that points outside the metadata tables.
+                    // That one declaration cannot be read; the rest of the assembly still can, so say so in coverage
+                    // instead of calling the whole file corrupt.
+                    unreadableImports.Add(token);
+                    moduleName = "";
+                    entry = "";
+                }
+
+                foreach (var rule in moduleName.Length == 0 ? new List<Rule>() : pinvokeRules)
                 {
                     if (!PInvokeMatches(rule, moduleName, entry)) continue;
                     hits.Add(new RawHit
@@ -156,6 +197,15 @@ internal static class AssemblyInspector
             }
 
             if (method.RelativeVirtualAddress == 0) continue;
+
+            // A native body (mixed-mode C++/CLI) is machine code, not IL. It cannot be read here, and it is not an
+            // obfuscated method either: count it and say so once in coverage.
+            if ((method.ImplAttributes & MethodImplAttributes.CodeTypeMask) is not MethodImplAttributes.IL)
+            {
+                nativeBodies++;
+                skipped++;
+                continue;
+            }
 
             MethodBodyBlock bodyBlock;
             byte[] il;
@@ -228,6 +278,8 @@ internal static class AssemblyInspector
             MethodsAnalyzed = analyzed,
             MethodsSkipped = skipped,
             UndecodableMethodTokens = undecodable,
+            UnreadableImportTokens = unreadableImports,
+            NativeMethodBodies = nativeBodies,
             Hits = ApplySuppression(hits),
         };
     }

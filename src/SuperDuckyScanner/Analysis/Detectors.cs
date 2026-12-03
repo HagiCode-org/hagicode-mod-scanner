@@ -65,7 +65,7 @@ internal sealed class Detectors
     private readonly IReadOnlyDictionary<string, List<Rule>> byDetector;
     private readonly IReadOnlyList<Rule> callRules;
     private readonly IReadOnlyList<Rule> stringRules;
-    private readonly IReadOnlySet<string> trustedBundledResourceSha256;
+    private readonly IReadOnlyDictionary<string, AllowlistEntry> allowlist;
     private readonly MetadataReader reader;
     private readonly Stream stream;
 
@@ -79,7 +79,7 @@ internal sealed class Detectors
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         callRules = rules.Rules.Where(r => r.Kind == RuleKind.Call).ToList();
         stringRules = rules.Rules.Where(r => r.Kind == RuleKind.String).ToList();
-        trustedBundledResourceSha256 = rules.TrustedBundledResourceSha256;
+        allowlist = rules.Allowlist;
     }
 
     public bool Has(string detector) => byDetector.ContainsKey(detector);
@@ -242,16 +242,18 @@ internal sealed class Detectors
 
     private void EmitExecutableResource(string target, string location, int length, Func<string?> sha256Factory, List<RawHit> hits)
     {
-        // Only embedded resources matching a verified SHA-256 digest in the rule pack downgrade to
-        // bundled-framework; checking the name alone would let a renamed payload masquerade as 0Harmony.
-        if (target.StartsWith("resource:", StringComparison.Ordinal)
-            && Has("bundled-framework")
-            && trustedBundledResourceSha256.Count > 0)
+        // Only an embedded resource whose SHA-256 is on the allowlist is trusted; checking the name alone would let a
+        // renamed payload masquerade as 0Harmony. A match is reported once under the entry's rule, or not at all.
+        if (target.StartsWith("resource:", StringComparison.Ordinal) && allowlist.Count > 0)
         {
             var sha = sha256Factory();
-            if (sha is not null && trustedBundledResourceSha256.Contains(sha))
+            if (sha is not null && allowlist.TryGetValue(sha, out var entry))
             {
-                Emit("bundled-framework", hits, $"{target} (verified bundled framework PE, sha256:{sha[..12]}, {length} bytes)", location);
+                if (entry.ReportAs is not null)
+                {
+                    hits.Add(AllowlistHit.For(entry, target + " (allowlisted " + entry.Id + ": " + entry.Name + ", " + length + " bytes)", location));
+                }
+
                 return;
             }
         }
@@ -621,6 +623,27 @@ internal sealed class Detectors
         }
     }
 
+    /// <summary>True when the pattern occurs at least once without being cut out of a longer word. Both strings are lower-case.</summary>
+    // A digit after a pattern is allowed ("ssfn1234567890"); a digit before one is not.
+    private static bool IsWordChar(char c, bool digits) => char.IsLetter(c) || c == '_' || (digits && char.IsDigit(c));
+
+    internal static bool ContainsAtBoundary(string lower, string pattern)
+    {
+        var from = 0;
+        while (from <= lower.Length - pattern.Length)
+        {
+            var at = lower.IndexOf(pattern, from, StringComparison.Ordinal);
+            if (at < 0) return false;
+            var end = at + pattern.Length;
+            var leftOk = !char.IsLetterOrDigit(pattern[0]) || at == 0 || !IsWordChar(lower[at - 1], digits: true);
+            var rightOk = !char.IsLetterOrDigit(pattern[^1]) || end == lower.Length || !IsWordChar(lower[end], digits: false);
+            if (leftOk && rightOk) return true;
+            from = at + 1;
+        }
+
+        return false;
+    }
+
     private void Literal(BodyAnalysis body, IlWalker.Instruction ins, MethodInfoRef method, List<RawHit> hits)
     {
         string value;
@@ -637,10 +660,26 @@ internal sealed class Detectors
         var lower = value.ToLowerInvariant();
         foreach (var rule in stringRules)
         {
-            var pattern = rule.Patterns.FirstOrDefault(p => lower.Contains(p, StringComparison.Ordinal));
+            var loose = false;
+            string? pattern;
+            if (rule.WordBoundary)
+            {
+                pattern = rule.Patterns.FirstOrDefault(p => ContainsAtBoundary(lower, p));
+                if (pattern is null)
+                {
+                    pattern = rule.Patterns.FirstOrDefault(p => lower.Contains(p, StringComparison.Ordinal));
+                    loose = pattern is not null;
+                }
+            }
+            else
+            {
+                pattern = rule.Patterns.FirstOrDefault(p => lower.Contains(p, StringComparison.Ordinal));
+            }
+
             if (pattern is null) continue;
             hits.Add(new RawHit
             {
+                Loose = loose,
                 Rule = rule,
                 DeclaringType = method.DeclaringType,
                 MethodName = method.Name,

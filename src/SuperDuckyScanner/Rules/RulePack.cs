@@ -15,6 +15,29 @@ public enum RuleKind
     Heuristic,
 }
 
+/// <summary>
+/// A binary the maintainers verified byte for byte against its publisher's build. Where its SHA-256 matches, the
+/// Scanner trusts the binary instead of reading it: a scanned target is reported as one known component, and an
+/// embedded resource is not reported as an unknown payload. A different byte is a different binary and gets no trust.
+/// </summary>
+public sealed class AllowlistEntry
+{
+    public required string Id { get; init; }
+    /// <summary>Lowercase SHA-256 hex of the whole file (a scanned assembly, or an embedded resource).</summary>
+    public required string Sha256 { get; init; }
+    public required string Name { get; init; }
+    public string? Version { get; init; }
+    /// <summary>Where the digest was checked against, for example <c>nuget:Lib.Harmony/2.4.1/lib/net472/0Harmony.dll</c>.</summary>
+    public required string Origin { get; init; }
+    public required string Reason { get; init; }
+    public required string Added { get; init; }
+    /// <summary>
+    /// The rule that still reports the component once, so the game's own verdict on it is kept (a bundled patch
+    /// framework is refused by Probably Stolen). Null means the match is silent.
+    /// </summary>
+    public Rule? ReportAs { get; init; }
+}
+
 /// <summary>How a call's first string argument is judged. Only a literal the Scanner can see is "literal".</summary>
 public sealed class ArgumentCondition
 {
@@ -89,6 +112,12 @@ public sealed class Rule
     public string? Detector { get; init; }
     /// <summary>Lower-cased substrings, for string rules.</summary>
     public IReadOnlyList<string> Patterns { get; init; } = Array.Empty<string>();
+    /// <summary>
+    /// For string rules: a pattern counts in full only where it is not cut out of a longer word (a letter or digit
+    /// before a pattern that starts with one, a letter after a pattern that ends with one). A match inside a longer
+    /// word is still reported, as a notice with no game verdict.
+    /// </summary>
+    public bool WordBoundary { get; init; }
     /// <summary>Standard technique identifiers, "attack:T1027" (MITRE ATT&amp;CK) or "mbc:C0027.001" (Malware Behavior Catalog).</summary>
     public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
     /// <summary>Set for rules inherited from an outside library; null for rules written here.</summary>
@@ -131,6 +160,8 @@ public sealed class RulePack
 
     private static readonly Regex IdPattern = new(@"^SD-[A-Z]+-\d{3}$", RegexOptions.CultureInvariant);
     private static readonly Regex Sha256Pattern = new(@"^[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant);
+    private static readonly Regex AllowlistIdPattern = new(@"^AL-[0-9A-F]{12}$", RegexOptions.CultureInvariant);
+    private static readonly Regex AddedPattern = new(@"^\d{4}-\d{2}-\d{2}$", RegexOptions.CultureInvariant);
 
     public required string RuleSetVersion { get; init; }
     public required IReadOnlyList<Rule> Rules { get; init; }
@@ -138,8 +169,8 @@ public sealed class RulePack
     public required IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> CapabilityMappings { get; init; }
     /// <summary>Framework assembly name prefixes the bundled reference set covers (name or name.*).</summary>
     public required IReadOnlyList<string> TrustedReferencePrefixes { get; init; }
-    /// <summary>Lowercase SHA-256 hex digests of unmodified third-party framework binaries that may be embedded as resources.</summary>
-    public IReadOnlySet<string> TrustedBundledResourceSha256 { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+    /// <summary>Verified binaries by lowercase SHA-256 hex. See <see cref="AllowlistEntry"/> and docs/rules.md.</summary>
+    public IReadOnlyDictionary<string, AllowlistEntry> Allowlist { get; init; } = new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal);
 
     public static RulePack Load(string path)
     {
@@ -222,6 +253,9 @@ public sealed class RulePack
             if (kind != RuleKind.String && patterns.Count > 0)
                 throw new RulePackException($"rule {raw.Id} has patterns but is not a string rule");
 
+            if (raw.WordBoundary && kind != RuleKind.String)
+                throw new RulePackException($"rule {raw.Id} sets wordBoundary but is not a string rule");
+
             var tags = raw.Tags ?? new List<string>();
             foreach (var tag in tags)
             {
@@ -249,6 +283,7 @@ public sealed class RulePack
                 GameVerdicts = verdicts,
                 Detector = raw.Detector,
                 Patterns = patterns,
+                WordBoundary = raw.WordBoundary,
                 Tags = tags,
                 Source = source,
             });
@@ -276,12 +311,43 @@ public sealed class RulePack
         }
 
         var trusted = (file.TrustedReferencePrefixes ?? new List<string>()).ToList();
-        var trustedHashes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rawHash in file.TrustedBundledResourceSha256 ?? new List<string>())
+        var allowlist = new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal);
+        var allowlistIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in file.Allowlist ?? new List<AllowlistFile>())
         {
-            if (string.IsNullOrWhiteSpace(rawHash) || !Sha256Pattern.IsMatch(rawHash))
-                throw new RulePackException($"trustedBundledResourceSha256 contains invalid SHA-256 hex {rawHash}");
-            trustedHashes.Add(rawHash.ToLowerInvariant());
+            if (raw.Sha256 is null || !Sha256Pattern.IsMatch(raw.Sha256))
+                throw new RulePackException($"allowlist entry has an invalid SHA-256 {raw.Sha256}");
+            var sha = raw.Sha256.ToLowerInvariant();
+            // The id is the first twelve hex digits of the digest, so it can be read straight off a report.
+            var expectedId = "AL-" + sha[..12].ToUpperInvariant();
+            if (raw.Id is null || !AllowlistIdPattern.IsMatch(raw.Id) || raw.Id != expectedId)
+                throw new RulePackException($"allowlist entry {sha[..12]} must have id {expectedId}, not {raw.Id}");
+            if (!allowlistIds.Add(raw.Id) || allowlist.ContainsKey(sha))
+                throw new RulePackException($"duplicate allowlist entry {raw.Id}");
+            if (string.IsNullOrWhiteSpace(raw.Name)) throw new RulePackException($"allowlist entry {raw.Id} has no name");
+            if (string.IsNullOrWhiteSpace(raw.Origin)) throw new RulePackException($"allowlist entry {raw.Id} has no origin");
+            if (string.IsNullOrWhiteSpace(raw.Reason)) throw new RulePackException($"allowlist entry {raw.Id} has no reason");
+            if (raw.Added is null || !AddedPattern.IsMatch(raw.Added))
+                throw new RulePackException($"allowlist entry {raw.Id} needs an added date as yyyy-mm-dd");
+
+            Rule? reportAs = null;
+            if (raw.ReportAs is not null)
+            {
+                reportAs = rules.FirstOrDefault(r => r.Id == raw.ReportAs)
+                    ?? throw new RulePackException($"allowlist entry {raw.Id} reports as unknown rule {raw.ReportAs}");
+            }
+
+            allowlist[sha] = new AllowlistEntry
+            {
+                Id = raw.Id,
+                Sha256 = sha,
+                Name = raw.Name,
+                Version = raw.Version,
+                Origin = raw.Origin,
+                Reason = raw.Reason,
+                Added = raw.Added,
+                ReportAs = reportAs,
+            };
         }
 
         return new RulePack
@@ -290,7 +356,7 @@ public sealed class RulePack
             Rules = rules,
             CapabilityMappings = mappings,
             TrustedReferencePrefixes = trusted,
-            TrustedBundledResourceSha256 = trustedHashes,
+            Allowlist = allowlist,
         };
     }
 
@@ -356,7 +422,19 @@ public sealed class RulePack
         public List<RuleFile>? Rules { get; set; }
         public Dictionary<string, Dictionary<string, string>>? CapabilityMappings { get; set; }
         public List<string>? TrustedReferencePrefixes { get; set; }
-        public List<string>? TrustedBundledResourceSha256 { get; set; }
+        public List<AllowlistFile>? Allowlist { get; set; }
+    }
+
+    private sealed class AllowlistFile
+    {
+        public string? Id { get; set; }
+        public string? Sha256 { get; set; }
+        public string? Name { get; set; }
+        public string? Version { get; set; }
+        public string? Origin { get; set; }
+        public string? Reason { get; set; }
+        public string? Added { get; set; }
+        public string? ReportAs { get; set; }
     }
 
     private sealed class RuleFile
@@ -372,6 +450,7 @@ public sealed class RulePack
         public Dictionary<string, string>? GameVerdicts { get; set; }
         public string? Detector { get; set; }
         public List<string>? Patterns { get; set; }
+        public bool WordBoundary { get; set; }
         public List<string>? Tags { get; set; }
         public SourceFile? Source { get; set; }
     }

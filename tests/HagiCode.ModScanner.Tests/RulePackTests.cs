@@ -16,7 +16,7 @@ public class RulePackTests
     {
         var rules = Fixtures.LoadRules();
 
-        Assert.Equal("1.4.0", rules.RuleSetVersion);
+        Assert.Equal("1.5.0", rules.RuleSetVersion);
         Assert.Equal("process", rules.MappedCapability("probably-stolen", "SD-PROCESS-001"));
         Assert.Null(rules.MappedCapability("duckov", "SD-PROCESS-001"));
         Assert.Null(rules.MappedCapability("duckov", "SD-STEAM-001"));
@@ -143,14 +143,59 @@ public class RulePackTests
         Assert.All(Fixtures.LoadRules().Rules.Where(r => !r.Id.StartsWith("SD-CAPA-", StringComparison.Ordinal)), r => Assert.Null(r.Source));
     }
 
+    private const string Sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    private static string PackWith(string entryJson) =>
+        MinimalPack.Replace("\"trustedReferencePrefixes\":[\"System\"]", "\"trustedReferencePrefixes\":[\"System\"],\"allowlist\":[" + entryJson + "]");
+
     [Fact]
-    public void RejectsInvalidTrustedBundledResourceSha256()
+    public void ReadsAnAllowlistEntryAndKeysItByDigest()
     {
-        var json = MinimalPack.Replace(
-            "\"trustedReferencePrefixes\":[\"System\"]",
-            "\"trustedReferencePrefixes\":[\"System\"],\"trustedBundledResourceSha256\":[\"not-a-sha256\"]");
+        var pack = RulePack.Parse(PackWith(Fixtures.AllowlistEntry(Sha, reportAs: "SD-FILE-001")));
+
+        var entry = pack.Allowlist[Sha];
+        Assert.Equal("AL-0123456789AB", entry.Id);
+        Assert.Equal("SD-FILE-001", entry.ReportAs!.Id);
+    }
+
+    [Theory]
+    [InlineData("sha", "\"sha256\":\"" + Sha + "\"", "\"sha256\":\"not-a-sha256\"")]
+    [InlineData("id", "\"id\":\"AL-0123456789AB\"", "\"id\":\"AL-000000000000\"")]
+    [InlineData("name", "\"name\":\"TestLib\"", "\"name\":\" \"")]
+    [InlineData("origin", "\"origin\":\"test:origin\"", "\"origin\":\"\"")]
+    [InlineData("reason", "\"reason\":\"test\"", "\"reason\":\"\"")]
+    [InlineData("added", "\"added\":\"2026-12-02\"", "\"added\":\"today\"")]
+    [InlineData("rule", "\"reportAs\":\"SD-PAYLOAD-002\"", "\"reportAs\":\"SD-NOPE-001\"")]
+    public void RejectsAMalformedAllowlistEntry(string field, string from, string to)
+    {
+        var entry = Fixtures.AllowlistEntry(Sha, reportAs: "SD-PAYLOAD-002").Replace(from, to);
+        Assert.NotEqual(Fixtures.AllowlistEntry(Sha, reportAs: "SD-PAYLOAD-002"), entry);
+        // The minimal pack has no SD-PAYLOAD-002, so a valid entry would fail too: give it the one rule it has.
+        var json = PackWith(entry.Replace("SD-PAYLOAD-002", "SD-FILE-001"));
 
         Assert.Throws<RulePackException>(() => RulePack.Parse(json));
+        Assert.False(string.IsNullOrEmpty(field));
+    }
+
+    [Fact]
+    public void RejectsADuplicateAllowlistDigest()
+    {
+        var entry = Fixtures.AllowlistEntry(Sha, reportAs: "SD-FILE-001");
+
+        Assert.Throws<RulePackException>(() => RulePack.Parse(PackWith(entry + "," + entry)));
+    }
+
+    [Fact]
+    public void ShippedAllowlistHoldsVerifiedHarmonyBuildsThatReportOnce()
+    {
+        var pack = Fixtures.LoadRules();
+
+        // Lib.Harmony 2.4.1 lib/net472/0Harmony.dll
+        var harmony = pack.Allowlist["353daafec180bb8e7bbe4da78f2a7cdc78067392e3a4e79dc8e7af295f2371e6"];
+        Assert.Equal("0Harmony", harmony.Name);
+        Assert.Equal("SD-PAYLOAD-002", harmony.ReportAs!.Id);
+        Assert.StartsWith("nuget:", harmony.Origin);
+        Assert.All(pack.Allowlist.Values, e => Assert.False(string.IsNullOrWhiteSpace(e.Origin)));
     }
 
     [Theory]

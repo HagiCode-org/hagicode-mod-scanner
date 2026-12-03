@@ -20,6 +20,8 @@ rules/built-in-rules.v1.json               the built-in rule pack
 licenses/ICSharpCode.Decompiler.txt        third-party notice
 scripts/package-assets.sh                  publishes one RID and packs its release asset
 scripts/write-release-manifest.mjs         writes release-manifest.json
+scripts/allowlist.py                       maintains the allowlist of verified binaries in the rule pack
+scripts/tmod-extract.py                    unpacks the .dll files of a tModLoader .tmod (or lists its entries)
 .github/workflows/pull-request.yml         build and test on Windows and Linux
 .github/workflows/release-draft.yml        drafts the GitHub release on pushes to main
 .github/workflows/release.yml              tag guard, assets, NuGet, GitHub release
@@ -35,6 +37,17 @@ dotnet test HagiCode.ModScanner.slnx -c Release --no-build
 ```
 
 The Scanner tests need Microsoft.NETCore.App 10.0.15 on the machine (the test host runs on the pinned runtime). The Host isolation tests skip on Linux and run on Windows. They skip rather than fail when `SUPERDUCKY_PROBE_DIR`, `SUPERDUCKY_SCANNER_DIR` or `SUPERDUCKY_SNAPSHOT_DIR` is unset. The published-Scanner smoke test needs `SUPERDUCKY_SMOKE_SCANNER_DIR` (a publish folder) and `SUPERDUCKY_SMOKE_DOTNET_ROOT` (a dotnet root with 10.0.15). CI sets all of them.
+
+## Unpacking tModLoader mods
+
+A tModLoader `.tmod` package is a zip-like file the Scanner cannot read directly. `scripts/tmod-extract.py` (standard library only) writes its `.dll` entries into a new or empty directory, so the Scanner can analyze them as a discovered scope. Entry paths are checked first, and nothing in the package is run:
+
+```bash
+python3 -I scripts/tmod-extract.py --list <mod>.tmod              # every entry: stored size, size, kind, path
+python3 -I scripts/tmod-extract.py <mod>.tmod <empty-dir>         # write the .dll entries under <empty-dir>
+```
+
+Run it with `-I`, and keep the extracted files outside the repository. A package with an unsafe `.dll` path, a truncated entry or a deflate stream that does not match its size exits with status 2 and leaves no files behind.
 
 ## Release assets
 

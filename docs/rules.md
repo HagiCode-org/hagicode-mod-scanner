@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.4.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.5.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -28,9 +28,9 @@ Callers may set `role: "library"` on bundled third-party dependency entries in `
 | `SD-PINVOKE-001`, `SD-NATIVE-001..003` | `native` | P/Invoke declarations, `Marshal` calls, `calli`, pointer-typed signatures and fields. |
 | `SD-REFLECT-001..003` | `reflection-external` | Reflection that reaches a runtime, engine or patch-library type, and reflection with a computed type name. The member looked up is also run against the call rules, so `typeof(File).GetMethod("Delete")` reads like `File.Delete`. |
 | `SD-THREAD-001` | `threads` | New threads and `Task.Run`. |
-| `SD-STEAM-001..006` | `steam`, `steam-auth` | Steamworks calls. Read-only use is a `notice`. Account calls, workshop writes, native `steam_api` imports and Steam internals strings are `critical` and `refused` for Probably Stolen. `ModHelper` auth tickets are a `warning`. |
-| `SD-CRED-001` | `credential-access` | String constants naming browser or wallet credential stores. |
-| `SD-PAYLOAD-001/002` | `payload` | An embedded executable (MZ, ELF, Mach-O), and a bundled Harmony, MonoMod or Cecil. Embedded PE resources whose SHA-256 matches `trustedBundledResourceSha256` (unmodified `0Harmony.dll` builds) report under `SD-PAYLOAD-002` (`notice` by default, `critical`/`refused` for `probably-stolen`) rather than `SD-PAYLOAD-001`. |
+| `SD-STEAM-001..007` | `steam`, `steam-auth` | Steamworks calls. Read-only use is a `notice`. Account calls, workshop writes, native `steam_api` imports and Steam internals strings are `critical` and `refused` for Probably Stolen. Voice capture (`SD-STEAM-007`: `StartVoiceRecording`, `GetVoice`, `GetAvailableVoice`) is a `warning`, and `critical`/`refused` for Probably Stolen as before. `ModHelper` auth tickets are a `warning`. |
+| `SD-CRED-001` | `credential-access` | String constants naming browser or wallet credential stores. A name counts in full only as a whole path word (`wordBoundary`): `/Cookies` does, `/CookieSpirit` does not. A match inside a longer word is still reported, as a `notice` with no game verdict. |
+| `SD-PAYLOAD-001/002` | `payload` | An embedded executable (MZ, ELF, Mach-O), and a bundled Harmony, MonoMod or Cecil. An embedded executable or a scanned assembly that is on the [allowlist](#allowlist) (unmodified official builds) is not an unknown payload: it reports once under `SD-PAYLOAD-002` (`notice` by default, `critical`/`refused` for `probably-stolen`). |
 | `SD-OBFUSC-001..008` | `obfuscation` | Code the scanner cannot read, packed resource archives (`SD-OBFUSC-007`, `warning` by default) and small static lookup tables (`SD-OBFUSC-008`, `notice`); see below. |
 | `SD-CRYPTO-001..006` | `crypto` | Symmetric ciphers (AES, Rijndael, DES, 3DES, RC2, ChaCha20-Poly1305, `CryptoStream`), asymmetric ones (RSA, DSA, ECDSA, ECDH), DPAPI (`ProtectedData`, a `warning` because stealers use it to open browser stores), third-party libraries (BouncyCastle, libsodium wrappers), native crypto imports (`bcrypt`, `crypt32`, `CryptEncrypt`), and cipher tables in static data. Hashing and random numbers are not reported. All `notice` except DPAPI. |
 | `SD-ANTI-001..003` | `anti-analysis` | Debugger checks (managed and native) and strings naming VMs, sandboxes and analysis tools. |
@@ -72,6 +72,48 @@ Part of the pack comes from an outside library instead of being written here. Th
 | MITRE ATT&CK, Malware Behavior Catalog | Free to reference | Used only as `tags` identifiers. |
 
 To refresh: clone capa-rules, run `python3 scripts/import-capa-rules.py <checkout>`, review the diff, bump `ruleSetVersion`. Ids stay stable by capa rule name. The importer reports what it skipped: of the capa rules it read, 644 are in namespaces the Scanner does not grade, 357 need more than an `or` of APIs (several features together, byte patterns, native APIs), and 17 are native API names or whole-class matches that would be too broad. Most of capa's value is in those native and combined rules, so the import is small by design.
+
+## Coverage reasons for unreadable code
+
+An assembly the Scanner can open but not read in full stays `analyzed` and the report says what was skipped. Each reason is one entry per assembly, with a count in `detail`:
+
+| Reason | Meaning |
+| --- | --- |
+| `method-il-undecodable` | An IL method body that does not decode (also reported as `SD-OBFUSC-001`). |
+| `method-native-body` | Methods whose body is native machine code, as in a mixed-mode C++/CLI assembly. They are not IL, so they are neither analyzed nor reported as obfuscation. |
+| `pinvoke-import-unreadable` | P/Invoke declarations whose import points outside the metadata tables. The rest of the assembly was still read. |
+
+## Allowlist
+
+The `allowlist` block at the end of the rule pack lists binaries that were checked byte for byte against their publisher's build. It keeps well-known libraries, mainly Harmony and MonoMod, from burying a mod's own code under thousands of findings and from being reported as unknown payloads (the native `exhelper_*` helpers inside `0Harmony.dll` are one example).
+
+An entry matches by **SHA-256 of the whole file** and by nothing else: not the file name, the assembly name or the version string. A copy with one changed byte is a different file and is scanned like any other.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | `AL-` and the first 12 hex digits of the digest in capitals, so a report line leads back to its entry. |
+| `sha256`, `name`, `version` | The digest, the component and the publisher's version. |
+| `origin` | Where the digest was checked, such as `nuget:Lib.Harmony/2.4.1/lib/net472/0Harmony.dll`. Required. |
+| `reason`, `added` | Why the file is trusted and the date it was added (`yyyy-mm-dd`). |
+| `reportAs` | Optional rule id. Set to `SD-PAYLOAD-002` for bundled patch frameworks, which still leave one finding so each game's own verdict applies (Probably Stolen refuses a bundled Harmony). Without it the match is silent. |
+
+What a match does:
+
+- A **scanned target** (a file in the report's scope) is not read again. Its target entry shows `status: analyzed` with `reason: allowlisted:AL-…`, and the `reportAs` rule, if any, adds one finding with `matchedTarget: allowlisted assembly AL-…: <name> <version>`. Coverage is not made partial by the match.
+- An **embedded resource** that is an executable is reported once under `reportAs`, or not at all.
+- A target with `role: "library"` is only resolved for references, as before.
+
+Trust comes from a checked origin, not from how many mods ship a file. Maintain the list with `scripts/allowlist.py`:
+
+```bash
+python3 scripts/allowlist.py check                                   # validate the block
+python3 scripts/allowlist.py candidates <workshop content dir>... \
+    --nuget Lib.Harmony --nuget MonoMod.Core [--apply]               # hash downloaded mods, verify against NuGet
+python3 scripts/allowlist.py add-nuget Lib.Harmony --file 0Harmony.dll --min-version 2.2.0 --apply
+python3 scripts/allowlist.py add path/to/file.dll --name Lib --version 1.2 --origin <url> --reason "<why>"
+```
+
+`candidates` lists the digests found in downloaded mods that are not on the allowlist. With `--nuget` it adds, under `--apply`, only those that equal a build in the official package; the rest are listed as `unverified` and need a person to find the publisher's build and use `add`. After changing the allowlist, raise `ruleSetVersion` (here and in `RulePackTests`) and run the tests.
 
 ## What it does not check
 

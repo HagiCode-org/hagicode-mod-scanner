@@ -251,7 +251,7 @@ public class ObfuscationRuleTests
     {
         var trustedBytes = WithHeader([(byte)'M', (byte)'Z', 0x90, 0x00], 1024);
         var fakeBytes = WithHeader([(byte)'M', (byte)'Z', 0x90, 0x01], 1024);
-        var trustedSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(trustedBytes)).ToLowerInvariant();
+        var trustedSha = Fixtures.Sha256Hex(trustedBytes);
 
         var asm = new RawAssembly("Mod");
         asm.Resource("Mod.0Harmony.dll", trustedBytes);
@@ -260,9 +260,7 @@ public class ObfuscationRuleTests
         var root = Fixtures.NewRoot();
         asm.Save(Path.Combine(root, "Mod.dll"));
 
-        var rulesJson = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "built-in-rules.v1.json"))
-            .Replace("\"e96fc01100b6bbdc094b900efe47850cf97aa9df7c6a78cbe723b1decf5a506a\"", $"\"{trustedSha}\"");
-        var rules = SuperDucky.Scanner.Rules.RulePack.Parse(rulesJson);
+        var rules = Fixtures.LoadRulesWithAllowlist(Fixtures.AllowlistEntry(trustedSha, "0Harmony"));
 
         var duckov = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "duckov"), rules, "0.1.0");
         var ps = SuperDucky.Scanner.Analysis.ScanEngine.Run(Fixtures.Request(root, "declared", [Fixtures.Captured("Mod.dll")], "probably-stolen"), rules, "0.1.0");

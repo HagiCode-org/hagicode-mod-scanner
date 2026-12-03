@@ -5,6 +5,7 @@ using System.Runtime.Loader;
 using System.Text;
 using SuperDucky.Scanner.Protocol;
 using SuperDucky.Scanner.Rules;
+using Xunit;
 
 namespace SuperDucky.Scanner.Tests;
 
@@ -24,6 +25,28 @@ internal static class Fixtures
     public static RulePack LoadRules()
     {
         return RulePack.Load(Path.Combine(AppContext.BaseDirectory, "built-in-rules.v1.json"));
+    }
+
+    /// <summary>The shipped pack with extra allowlist entries put in front of the real ones.</summary>
+    public static RulePack LoadRulesWithAllowlist(params string[] entryJson)
+    {
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "built-in-rules.v1.json"));
+        const string marker = "\"allowlist\": [";
+        var index = text.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(index >= 0, "the shipped pack has an allowlist block");
+        index += marker.Length;
+        var inserted = string.Concat(entryJson.Select(e => "\n" + e + ","));
+        return RulePack.Parse(text[..index] + inserted + text[index..]);
+    }
+
+    public static string Sha256Hex(byte[] bytes) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+
+    /// <summary>One allowlist entry as it appears in the pack. The id follows from the digest unless overridden.</summary>
+    public static string AllowlistEntry(string sha, string name = "TestLib", string? reportAs = "SD-PAYLOAD-002", string? id = null, string reason = "test")
+    {
+        var report = reportAs is null ? "" : $",\"reportAs\":\"{reportAs}\"";
+        return $"{{\"id\":\"{id ?? "AL-" + sha[..12].ToUpperInvariant()}\",\"sha256\":\"{sha}\",\"name\":\"{name}\",\"version\":\"1.0\",\"origin\":\"test:origin\",\"reason\":\"{reason}\",\"added\":\"2026-12-02\"{report}}}";
     }
 
     /// <summary>The rule pack the pre-move Scanner shipped (1.0.0), kept frozen for the golden reports.</summary>

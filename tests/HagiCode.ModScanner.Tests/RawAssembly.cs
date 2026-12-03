@@ -157,7 +157,11 @@ internal sealed class RawAssembly
         internal ClassScope(RawAssembly owner) => this.owner = owner;
 
         /// <summary>A public static method with no parameters and a void result.</summary>
-        public void Method(string methodName, Action<InstructionEncoder> emit, Action<BlobEncoder>? localSignature = null, Action<ParametersEncoder>? parameters = null, int parameterCount = 0)
+        /// <summary>A method whose body is native machine code (a mixed-mode C++/CLI function), not IL.</summary>
+        public void NativeMethod(string methodName, params byte[] machineCode) =>
+            Method(methodName, e => e.CodeBuilder.WriteBytes(machineCode), implAttributes: MethodImplAttributes.Native | MethodImplAttributes.Unmanaged);
+
+        public void Method(string methodName, Action<InstructionEncoder> emit, Action<BlobEncoder>? localSignature = null, Action<ParametersEncoder>? parameters = null, int parameterCount = 0, MethodImplAttributes implAttributes = MethodImplAttributes.IL)
         {
             var il = new InstructionEncoder(new BlobBuilder());
             emit(il);
@@ -176,7 +180,7 @@ internal sealed class RawAssembly
             var body = owner.bodies.AddMethodBody(il, maxStack: 8, localVariablesSignature: locals, attributes: MethodBodyAttributes.InitLocals);
             owner.md.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.Static,
-                MethodImplAttributes.IL,
+                implAttributes,
                 owner.md.GetOrAddString(methodName),
                 owner.md.GetOrAddBlob(signature),
                 body,
@@ -188,7 +192,12 @@ internal sealed class RawAssembly
         public void RawMethod(string methodName, params byte[] il) =>
             Method(methodName, e => e.CodeBuilder.WriteBytes(il));
 
-        public void PInvoke(string methodName, string module, string entry)
+        public void PInvoke(string methodName, string module, string entry) => PInvokeCore(methodName, module, entry, brokenModuleRow: false);
+
+        /// <summary>A P/Invoke whose module reference points past the end of the table, as some C++/CLI assemblies do.</summary>
+        public void PInvokeWithBrokenModuleReference(string methodName, string entry) => PInvokeCore(methodName, "x", entry, brokenModuleRow: true);
+
+        private void PInvokeCore(string methodName, string module, string entry, bool brokenModuleRow)
         {
             var signature = new BlobBuilder();
             new BlobEncoder(signature).MethodSignature().Parameters(0, r => r.Void(), p => { });
@@ -199,8 +208,9 @@ internal sealed class RawAssembly
                 owner.md.GetOrAddBlob(signature),
                 -1,
                 MetadataTokens.ParameterHandle(1));
+            var moduleRow = owner.md.AddModuleReference(owner.md.GetOrAddString(module));
             owner.md.AddMethodImport(handle, MethodImportAttributes.CallingConventionWinApi, owner.md.GetOrAddString(entry),
-                owner.md.AddModuleReference(owner.md.GetOrAddString(module)));
+                brokenModuleRow ? MetadataTokens.ModuleReferenceHandle(500) : moduleRow);
             owner.nextMethod++;
         }
 
