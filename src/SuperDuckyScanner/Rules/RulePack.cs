@@ -154,6 +154,7 @@ public sealed class RulePack
         "opaque-field-data", "static-data-table", "opaque-string", "obfuscated-names",
         "obfuscator-marker", "bundled-framework", "calli", "pointer-signature",
         "computed-reflection", "crypto-constants", "unsafe-json-type-handling",
+        "renamed-identifiers", "control-flow-flattening",
     };
 
     private static readonly Regex TagPattern = new(@"^(attack|mbc):[A-Za-z0-9.]+$", RegexOptions.CultureInvariant);

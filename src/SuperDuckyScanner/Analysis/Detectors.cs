@@ -7,6 +7,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using SuperDucky.Scanner.Rules;
 
 namespace SuperDucky.Scanner.Analysis;
@@ -86,7 +87,7 @@ internal sealed class Detectors
 
     public bool HasStringWork => stringRules.Count > 0 || Has("opaque-string");
 
-    public bool NeedsBodyAnalysis => Has("calli") || Has("computed-reflection") || Has("unsafe-json-type-handling") || HasStringWork;
+    public bool NeedsBodyAnalysis => Has("calli") || Has("control-flow-flattening") || Has("computed-reflection") || Has("unsafe-json-type-handling") || HasStringWork;
 
     // ---------------------------------------------------------------- assembly level
 
@@ -95,6 +96,7 @@ internal sealed class Detectors
         if (Has("opaque-resource") || Has("packed-archive-resource") || Has("payload-resource")) ManifestResources(pe, hits);
         if (Has("opaque-field-data") || Has("static-data-table") || Has("payload-resource") || Has("crypto-constants")) FieldData(pe, hits);
         if (Has("obfuscated-names")) ObfuscatedNames(hits);
+        if (Has("renamed-identifiers")) RenamedIdentifiers(hits);
         if (Has("obfuscator-marker")) ObfuscatorMarkers(hits);
         if (Has("bundled-framework")) BundledFramework(hits);
     }
@@ -604,6 +606,7 @@ internal sealed class Detectors
     public void Body(BodyAnalysis body, MethodInfoRef method, List<RawHit> hits)
     {
         var instructions = body.Instructions;
+        if (Has("control-flow-flattening")) DetectFlattening(instructions, method);
         for (var i = 0; i < instructions.Count; i++)
         {
             var ins = instructions[i];
@@ -1003,6 +1006,185 @@ internal sealed class Detectors
 
     private void ReportAt(string detector, List<RawHit> hits, string target, MethodInfoRef method, int callOffset) =>
         Emit(detector, hits, target, method.Token, method, callOffset);
+
+    // ---------------------------------------------------------------- renamed identifiers
+
+    /// <summary>Fewer identifiers than this say nothing about how a mod names things.</summary>
+    internal const int RenamedMinIdentifiers = 50;
+    internal const double SequentialNameShare = 0.25;
+    internal const double RandomNameShare = 0.20;
+    internal const double ShortNameShare = 0.20;
+
+    private static readonly Regex SequentialName = new(@"^(Class|Struct|Interface|Enum|Delegate|method_|smethod_|[a-z]{3,8}_)\d+$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex HexGuidField = new(@"^m_[0-9a-f]{32}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex AlphaNumeric = new(@"^_?[A-Za-z0-9]+$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex DigitBetweenLetters = new(@"[A-Za-z]\d+[A-Za-z]", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex NameToken = new(@"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>Two- and three-letter names that real code uses (coordinates, abbreviations, keywords of the domain).</summary>
+    private static readonly HashSet<string> CommonShortNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Id", "Ok", "On", "Is", "To", "Do", "As", "Go", "Op", "Add", "Get", "Set", "Run", "Key", "Max", "Min", "Map", "Log",
+        "Pos", "Rot", "Tag", "Row", "Col", "Sum", "Dir", "Net", "Mod", "Cfg", "Obj", "Ref", "Num", "Len", "Tmp", "Idx", "Val",
+        "Int", "Str", "Rpc", "Ui", "dx", "dy", "dz", "dt", "uv", "hp", "xy", "xz", "yz", "rb", "rt", "ex", "fn", "cb", "no",
+        "me", "my", "up", "it", "at", "or", "by", "in", "of", "if", "an", "be", "we", "he", "tc", "cur", "pre", "src", "dst",
+        "buf", "ptr", "arr", "msg", "res", "ret", "err", "cnt", "img", "tex", "mat", "vec", "def", "ctx", "web", "fps", "uid",
+        "avg", "std", "hex", "utf", "vsd", "Eq", "Ab",
+    };
+
+    /// <summary>
+    /// Counts identifiers an obfuscator renamed and reports the assembly once when one renaming pattern is common.
+    /// A renamer that keeps every name printable (<c>Class12</c>, <c>method_7</c>, <c>wI0WeGLh8V</c>, <c>aBM</c>) is
+    /// not caught by the unreadable-character check, so its code reads as ordinary but is not.
+    /// </summary>
+    private void RenamedIdentifiers(List<RawHit> hits)
+    {
+        var total = 0;
+        var sequential = 0;
+        var random = 0;
+        var shortNames = 0;
+        string? seqExample = null, randomExample = null, shortExample = null;
+
+        void Consider(string name)
+        {
+            if (name.Length == 0 || name[0] is '<' or '.') return;
+            total++;
+            if (SequentialName.IsMatch(name)) { sequential++; seqExample ??= name; }
+            else if (LooksRandom(name)) { random++; randomExample ??= name; }
+            else if (LooksShortRenamed(name)) { shortNames++; shortExample ??= name; }
+        }
+
+        foreach (var handle in reader.TypeDefinitions)
+        {
+            var name = SafeString(reader.GetTypeDefinition(handle).Name);
+            if (name.StartsWith("__StaticArrayInit", StringComparison.Ordinal)) continue;
+            Consider(name);
+        }
+
+        foreach (var handle in reader.MethodDefinitions)
+        {
+            var method = reader.GetMethodDefinition(handle);
+            if (method.Attributes.HasFlag(MethodAttributes.SpecialName)) continue;
+            // An override or interface implementation keeps the name of what it overrides, so the name is not the author's.
+            if (method.Attributes.HasFlag(MethodAttributes.Virtual) && !method.Attributes.HasFlag(MethodAttributes.NewSlot)) continue;
+            Consider(SafeString(method.Name));
+        }
+
+        foreach (var handle in reader.FieldDefinitions)
+        {
+            var field = reader.GetFieldDefinition(handle);
+            var holder = SafeString(reader.GetTypeDefinition(field.GetDeclaringType()).Name);
+            if (holder.StartsWith("<PrivateImplementationDetails>", StringComparison.Ordinal) || holder.StartsWith("__StaticArrayInit", StringComparison.Ordinal)) continue;
+            Consider(SafeString(field.Name));
+        }
+
+        if (total < RenamedMinIdentifiers) return;
+
+        var reasons = new List<string>();
+        if (sequential >= total * SequentialNameShare) reasons.Add(Percent(sequential, total) + " sequential names (for example " + Printable(seqExample!) + ")");
+        if (random >= total * RandomNameShare) reasons.Add(Percent(random, total) + " random-looking names (for example " + Printable(randomExample!) + ")");
+        if (shortNames >= total * ShortNameShare) reasons.Add(Percent(shortNames, total) + " two- or three-letter mixed-case names (for example " + Printable(shortExample!) + ")");
+        if (reasons.Count == 0) return;
+
+        Emit("renamed-identifiers", hits, "identifiers look machine-renamed: " + string.Join("; ", reasons) + ", of " + total + " counted", "Module");
+    }
+
+    private static string Percent(int part, int whole) => (100 * part / whole).ToString(CultureInfo.InvariantCulture) + "%";
+
+    private static bool LooksShortRenamed(string name) =>
+        name.Length is >= 2 and <= 3
+        && name.All(char.IsLetter)
+        && !name.All(char.IsUpper)
+        && !CommonShortNames.Contains(name);
+
+    /// <summary>
+    /// A GUID-sized hex field name, or a name of at least eight letters and digits that does not read as words:
+    /// a digit between letters, or several case flips between very short pieces.
+    /// </summary>
+    private static bool LooksRandom(string name)
+    {
+        if (name.Length < 8) return false;
+        if (!AlphaNumeric.IsMatch(name)) return HexGuidField.IsMatch(name);
+
+        var flips = 0;
+        for (var i = 1; i < name.Length; i++)
+        {
+            if (char.IsLower(name[i - 1]) && char.IsUpper(name[i])) flips++;
+        }
+
+        var tokens = NameToken.Matches(name);
+        if (tokens.Count == 0) return false;
+        var average = tokens.Average(m => m.Length);
+        return (DigitBetweenLetters.IsMatch(name) && average < 3.2) || (flips >= 3 && average < 2.6);
+    }
+
+    // ---------------------------------------------------------------- control-flow flattening
+
+    private int flattenedMethods;
+    private MethodInfoRef? firstFlattened;
+    private int firstFlattenedOffset;
+
+    /// <summary>
+    /// Looks for the dispatcher a flattening obfuscator leaves: a <c>switch</c> that at least four unconditional
+    /// jumps return to, where most of those jumps follow a state update (a constant, a store or arithmetic on the
+    /// state). Ordinary code has loops and switches, but not four blocks that all hand a new state back to one switch.
+    /// </summary>
+    private void DetectFlattening(IReadOnlyList<IlWalker.Instruction> instructions, MethodInfoRef method)
+    {
+        const int MinReturns = 4;
+        const int HeadWindow = 8;
+
+        var backEdges = 0;
+        var hasSwitch = false;
+        foreach (var ins in instructions)
+        {
+            if (ins.Code == 0x45) hasSwitch = true;
+            else if ((ins.Code is 0x38 or 0x2B) && ins.Target >= 0 && ins.Target < ins.Offset) backEdges++;
+        }
+
+        if (!hasSwitch || backEdges < MinReturns) return;
+
+        for (var s = 0; s < instructions.Count; s++)
+        {
+            if (instructions[s].Code != 0x45) continue;
+            var switchOffset = instructions[s].Offset;
+            var headOffset = instructions[Math.Max(0, s - HeadWindow)].Offset;
+
+            var returns = 0;
+            var stateUpdates = 0;
+            for (var k = s + 1; k < instructions.Count; k++)
+            {
+                var jump = instructions[k];
+                if (jump.Code is not (0x38 or 0x2B) || jump.Target < headOffset || jump.Target > switchOffset) continue;
+                returns++;
+                if (IsStateUpdate(instructions[k - 1].Code)) stateUpdates++;
+            }
+
+            if (returns < MinReturns || stateUpdates * 2 < returns) continue;
+
+            flattenedMethods++;
+            if (firstFlattened is null)
+            {
+                firstFlattened = method;
+                firstFlattenedOffset = switchOffset;
+            }
+
+            return;
+        }
+    }
+
+    /// <summary>stloc, starg, arithmetic mixing, pop, or a constant push: what sets the next state just before the jump back.</summary>
+    private static bool IsStateUpdate(int code) =>
+        code is (>= 0x0A and <= 0x0D) or 0x10 or 0x13 or 0x58 or 0x59 or 0x5A or 0x5E or 0x61 or 0x26 or 0x1F or 0x20 or (>= 0x15 and <= 0x1E);
+
+    /// <summary>Reports the flattened methods of one assembly once, after every body has been walked.</summary>
+    public void EndOfAssembly(List<RawHit> hits)
+    {
+        if (flattenedMethods == 0 || firstFlattened is null) return;
+        Emit("control-flow-flattening", hits,
+            flattenedMethods + " method" + (flattenedMethods == 1 ? "" : "s") + " use a switch dispatcher that blocks return to with a new state (control-flow flattening), first in " + firstFlattened.Name,
+            firstFlattened.Token, firstFlattened, firstFlattenedOffset);
+    }
 
     // ---------------------------------------------------------------- emit and helpers
 

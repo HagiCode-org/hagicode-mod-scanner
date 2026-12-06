@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.5.0",
+  "ruleSetVersion": "1.6.0",
   "rules": [
     {
       "id": "SD-PROCESS-001",
@@ -449,6 +449,22 @@
       "kind": "heuristic",
       "severity": "notice",
       "detector": "static-data-table"
+    },
+    {
+      "id": "SD-OBFUSC-009",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.renamedIdentifiers",
+      "kind": "heuristic",
+      "severity": "warning",
+      "detector": "renamed-identifiers"
+    },
+    {
+      "id": "SD-OBFUSC-010",
+      "category": "obfuscation",
+      "explanationKey": "scan.rule.obfuscation.controlFlowFlattening",
+      "kind": "heuristic",
+      "severity": "warning",
+      "detector": "control-flow-flattening"
     },
     {
       "id": "SD-CRYPTO-001",

@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.5.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.6.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -31,7 +31,7 @@ Callers may set `role: "library"` on bundled third-party dependency entries in `
 | `SD-STEAM-001..007` | `steam`, `steam-auth` | Steamworks calls. Read-only use is a `notice`. Account calls, workshop writes, native `steam_api` imports and Steam internals strings are `critical` and `refused` for Probably Stolen. Voice capture (`SD-STEAM-007`: `StartVoiceRecording`, `GetVoice`, `GetAvailableVoice`) is a `warning`, and `critical`/`refused` for Probably Stolen as before. `ModHelper` auth tickets are a `warning`. |
 | `SD-CRED-001` | `credential-access` | String constants naming browser or wallet credential stores. A name counts in full only as a whole path word (`wordBoundary`): `/Cookies` does, `/CookieSpirit` does not. A match inside a longer word is still reported, as a `notice` with no game verdict. |
 | `SD-PAYLOAD-001/002` | `payload` | An embedded executable (MZ, ELF, Mach-O), and a bundled Harmony, MonoMod or Cecil. An embedded executable or a scanned assembly that is on the [allowlist](#allowlist) (unmodified official builds) is not an unknown payload: it reports once under `SD-PAYLOAD-002` (`notice` by default, `critical`/`refused` for `probably-stolen`). |
-| `SD-OBFUSC-001..008` | `obfuscation` | Code the scanner cannot read, packed resource archives (`SD-OBFUSC-007`, `warning` by default) and small static lookup tables (`SD-OBFUSC-008`, `notice`); see below. |
+| `SD-OBFUSC-001..010` | `obfuscation` | Code the scanner cannot read, packed resource archives (`SD-OBFUSC-007`, `warning` by default), small static lookup tables (`SD-OBFUSC-008`, `notice`), machine-renamed identifiers (`SD-OBFUSC-009`) and control-flow flattening (`SD-OBFUSC-010`); see below. |
 | `SD-CRYPTO-001..006` | `crypto` | Symmetric ciphers (AES, Rijndael, DES, 3DES, RC2, ChaCha20-Poly1305, `CryptoStream`), asymmetric ones (RSA, DSA, ECDSA, ECDH), DPAPI (`ProtectedData`, a `warning` because stealers use it to open browser stores), third-party libraries (BouncyCastle, libsodium wrappers), native crypto imports (`bcrypt`, `crypt32`, `CryptEncrypt`), and cipher tables in static data. Hashing and random numbers are not reported. All `notice` except DPAPI. |
 | `SD-ANTI-001..003` | `anti-analysis` | Debugger checks (managed and native) and strings naming VMs, sandboxes and analysis tools. |
 | `SD-PERSIST-001` | `persistence` | Strings for Run keys, startup folders, scheduled tasks, autostart and cron. |
@@ -56,8 +56,10 @@ A more specific rule on the same instruction suppresses a less specific one (`su
 | `SD-OBFUSC-006` | An obfuscator marker type or namespace (ConfuserEx, SmartAssembly, Eazfuscator, Sans_Protector and similar). |
 | `SD-OBFUSC-007` | A packed archive resource (ZIP, GZip or Costura `.compressed`), `warning` by default and `critical` (`refused`) for `probably-stolen`. |
 | `SD-OBFUSC-008` | Static `<PrivateImplementationDetails>` data under 4 KB with entropy between 7.5 and 7.75 (`notice`, such as compiled lookup tables). |
+| `SD-OBFUSC-009` | At least 50 identifiers, and one of three renaming patterns is common: sequential names (`Class12`, `Struct3`, `method_7`, `smethod_2`, `int_5`) in 25% or more; random-looking names (`wI0WeGLh8V`, `m_` plus a 32-digit hex GUID) in 20% or more; two- or three-letter mixed-case names (`aBM`, `Vy`) in 20% or more. Compiler data holders (`<PrivateImplementationDetails>`, `__StaticArrayInitTypeSize`), names starting with `<`, special-name and overriding methods are not counted. `warning`, one finding per assembly. |
+| `SD-OBFUSC-010` | A method with a dispatcher: a `switch` that at least four unconditional jumps return to, where most of those jumps end in a state update (a constant, a store, or arithmetic on the state). This is how ConfuserEx and similar obfuscators flatten a method's control flow so a decompiler shows one big loop. `warning`, one finding per assembly that names the first method and how many were flattened. |
 
-Any `obfuscation` finding adds the coverage reason `obfuscation-suspected` to its target, with the rule IDs as detail, and the report's coverage becomes `partial`. The thresholds come from the game's own scanner.
+Any `obfuscation` finding adds the coverage reason `obfuscation-suspected` to its target, with the rule IDs as detail, and the report's coverage becomes `partial`. The thresholds of `SD-OBFUSC-001..008` come from the game's own scanner. The thresholds of `SD-OBFUSC-009` and `SD-OBFUSC-010` were set against about 1,400 assemblies from Steam Workshop mods for Escape from Duckov and Probably Stolen: the highest value among mods with readable code is 17% for random-looking names (in a 30-name assembly), 8% for short names and 0% for sequential names, and none of those mods has a flattened method.
 
 ## Inherited rules
 

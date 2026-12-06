@@ -268,6 +268,8 @@ internal static class AssemblyInspector
             if (detectors.NeedsBodyAnalysis) detectors.Body(Body(), methodRef, hits);
         }
 
+        detectors.EndOfAssembly(hits);
+
         return new InspectionResult
         {
             State = InspectionState.Analyzed,
