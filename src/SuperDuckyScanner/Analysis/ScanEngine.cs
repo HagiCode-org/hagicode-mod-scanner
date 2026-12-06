@@ -397,6 +397,26 @@ public static class ScanEngine
     private static bool Matches(string assembly, string prefix) =>
         assembly == prefix || assembly.StartsWith(prefix + ".", StringComparison.Ordinal);
 
+    /// <summary>Obfuscation rules that conceal content (packed data, an obfuscator's own marker). A name or flow rule next to one of them is no coincidence.</summary>
+    private static readonly string[] ConcealmentRules = ["SD-OBFUSC-002", "SD-OBFUSC-003", "SD-OBFUSC-004", "SD-OBFUSC-006"];
+
+    /// <summary>The two structural rules: they raise each other as well.</summary>
+    private static readonly string[] StructuralRules = ["SD-OBFUSC-009", "SD-OBFUSC-010"];
+
+    /// <summary>
+    /// The other obfuscation rules that raise a renamed-identifier or control-flow-flattening finding to critical:
+    /// a concealment rule in the same assembly, or the other structural rule. Alone, either rule stays a warning,
+    /// because a name pattern or a dispatcher can be a legitimate author's habit; two independent signs cannot.
+    /// </summary>
+    private static List<string> CorroboratingRules(Rule rule, HashSet<string>? assemblyRules)
+    {
+        if (assemblyRules is null || !StructuralRules.Contains(rule.Id, StringComparer.Ordinal)) return [];
+        return ConcealmentRules.Concat(StructuralRules)
+            .Where(id => id != rule.Id && assemblyRules.Contains(id))
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+    }
+
     private static List<FindingResult> BuildFindings(
         List<(string Path, RawHit Hit, InspectionResult Inspection)> hits,
         ScanRequest request,
@@ -407,9 +427,15 @@ public static class ScanEngine
         var declaredKnown = report.CapabilityDeclarationStatus == "known";
         var declared = new HashSet<string>(report.DeclaredCapabilities, StringComparer.OrdinalIgnoreCase);
 
+        var corroboration = hits
+            .Where(h => h.Hit.Rule.Category == "obfuscation")
+            .GroupBy(h => h.Path, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(h => h.Hit.Rule.Id).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+
         var findings = hits.Select(entry =>
         {
             var hit = entry.Hit;
+            var corroborated = hit.Loose ? [] : CorroboratingRules(hit.Rule, corroboration.GetValueOrDefault(entry.Path));
             return new FindingResult
             {
                 RuleId = hit.Rule.Id,
@@ -426,10 +452,10 @@ public static class ScanEngine
                     Token = hit.MethodToken,
                 },
                 IlOffset = hit.IlOffset,
-                MatchedTarget = hit.MatchedTarget,
+                MatchedTarget = corroborated.Count == 0 ? hit.MatchedTarget : hit.MatchedTarget + " [corroborated by " + string.Join(", ", corroborated) + "]",
                 MetadataLocation = hit.MetadataLocation,
                 CapabilityComparison = Compare(rules, report.GameId, hit.Rule.Id, declaredKnown, declared),
-                Severity = hit.Loose ? "notice" : hit.Rule.GameSeverities.GetValueOrDefault(report.GameId) ?? hit.Rule.Severity,
+                Severity = hit.Loose ? "notice" : corroborated.Count > 0 ? "critical" : hit.Rule.GameSeverities.GetValueOrDefault(report.GameId) ?? hit.Rule.Severity,
                 Tags = hit.Rule.Tags.Count == 0 ? null : hit.Rule.Tags.ToList(),
                 Source = hit.Rule.Source is null ? null : hit.Rule.Source.Name + ": " + hit.Rule.Source.Rule,
                 GameVerdict = hit.Loose ? null : hit.Rule.GameVerdicts.GetValueOrDefault(report.GameId),

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.6.0",
+  "ruleSetVersion": "1.7.0",
   "rules": [
     {
       "id": "SD-PROCESS-001",

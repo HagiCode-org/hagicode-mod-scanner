@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.6.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.7.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -58,6 +58,8 @@ A more specific rule on the same instruction suppresses a less specific one (`su
 | `SD-OBFUSC-008` | Static `<PrivateImplementationDetails>` data under 4 KB with entropy between 7.5 and 7.75 (`notice`, such as compiled lookup tables). |
 | `SD-OBFUSC-009` | At least 50 identifiers, and one of three renaming patterns is common: sequential names (`Class12`, `Struct3`, `method_7`, `smethod_2`, `int_5`) in 25% or more; random-looking names (`wI0WeGLh8V`, `m_` plus a 32-digit hex GUID) in 20% or more; two- or three-letter mixed-case names (`aBM`, `Vy`) in 20% or more. Compiler data holders (`<PrivateImplementationDetails>`, `__StaticArrayInitTypeSize`), names starting with `<`, special-name and overriding methods are not counted. `warning`, one finding per assembly. |
 | `SD-OBFUSC-010` | A method with a dispatcher: a `switch` that at least four unconditional jumps return to, where most of those jumps end in a state update (a constant, a store, or arithmetic on the state). This is how ConfuserEx and similar obfuscators flatten a method's control flow so a decompiler shows one big loop. `warning`, one finding per assembly that names the first method and how many were flattened. |
+
+`SD-OBFUSC-009` and `SD-OBFUSC-010` are `warning` on their own. They become `critical` when the same assembly also has a concealment finding (`SD-OBFUSC-002`, `-003`, `-004` or `-006`: packed data, an overlong base64 string or an obfuscator marker) or when both of them match. A name pattern or a dispatcher alone can be an author's habit; two independent signs cannot. The finding's `matchedTarget` then ends with `[corroborated by <rule ids>]`. Only the severity changes: no game verdict is added.
 
 Any `obfuscation` finding adds the coverage reason `obfuscation-suspected` to its target, with the rule IDs as detail, and the report's coverage becomes `partial`. The thresholds of `SD-OBFUSC-001..008` come from the game's own scanner. The thresholds of `SD-OBFUSC-009` and `SD-OBFUSC-010` were set against about 1,400 assemblies from Steam Workshop mods for Escape from Duckov and Probably Stolen: the highest value among mods with readable code is 17% for random-looking names (in a 30-name assembly), 8% for short names and 0% for sequential names, and none of those mods has a flattened method.
 

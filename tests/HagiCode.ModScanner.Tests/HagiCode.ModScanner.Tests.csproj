@@ -29,6 +29,7 @@
   <ItemGroup>
     <!-- Golden inputs and expected reports recorded from the pre-move Scanner. -->
     <None Include="golden\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="obfuscation-corpus.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

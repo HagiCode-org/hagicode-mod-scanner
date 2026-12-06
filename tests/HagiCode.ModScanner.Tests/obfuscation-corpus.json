@@ -1,0 +1,22 @@
+{
+  "game": "duckov",
+  "comment": "Real Steam Workshop mods for Escape from Duckov. The binaries are not in this repository: set HAGICODE_WORKSHOP_CORPUS to the game's workshop content folder (.../workshop/content/3167020). Without it the corpus test is skipped. Obfuscated entries must report every listed rule; clean entries must report neither SD-OBFUSC-009 nor SD-OBFUSC-010.",
+  "obfuscated": [
+    { "workshopId": "3589089160", "file": "EscapeFromDuckovDev.dll", "rules": ["SD-OBFUSC-010"], "note": "ConfuserEx: invisible names, rem.un dispatcher in 45 of 108 methods" },
+    { "workshopId": "3591763519", "file": "DuckMarket.Core.dll", "rules": ["SD-OBFUSC-009"], "note": "half of the names are two or three random letters (aBM, FQ, Vy)" },
+    { "workshopId": "3592178626", "file": "Fumos.dll", "rules": ["SD-OBFUSC-009"], "note": "Class0, Struct1, method_3, int_5; ConfusedByAttribute marker" },
+    { "workshopId": "3592527784", "file": "NetChatMod.dll", "rules": ["SD-OBFUSC-009"], "note": "random strings and m_<guid> fields" },
+    { "workshopId": "3596818981", "file": "TriangleDuckAttachmentExpansion.dll", "rules": ["SD-OBFUSC-009", "SD-OBFUSC-010"], "note": "random names and a flattened decryptor with a 2981-instruction body" },
+    { "workshopId": "3627962071", "file": "MoreTriangularDuckCollections.dll", "rules": ["SD-OBFUSC-009", "SD-OBFUSC-010"], "note": "same obfuscator as the entry above" }
+  ],
+  "clean": [
+    { "workshopId": "3612465423", "file": "BossRush.dll", "note": "largest readable mod: 47,000 identifiers" },
+    { "workshopId": "3593422388", "file": "ZHENGYI.dll", "note": "most findings of any mod, none of them obfuscation" },
+    { "workshopId": "3591341282", "file": "EscapeFromDuckovCoopMod.dll", "note": "" },
+    { "workshopId": "3633198448", "file": "GunMaster.dll", "note": "" },
+    { "workshopId": "3664470824", "file": "ImGui.NET.dll", "note": "native bindings library" },
+    { "workshopId": "3644112037", "file": "ZstdSharp.dll", "note": "C port with names like e322 and ZSTD_cwksp_alloc_buffers" },
+    { "workshopId": "3769315353", "file": "NPinyin.Core.dll", "note": "hash-named static data fields" },
+    { "workshopId": "3590562964", "file": "System.Memory.dll", "note": "framework library" }
+  ]
+}
