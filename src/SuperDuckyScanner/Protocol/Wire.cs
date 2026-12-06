@@ -89,6 +89,13 @@ public sealed class ScanRequest
     /// unreadable directory is skipped without an error.
     /// </summary>
     [JsonPropertyName("gameAssemblyRoots")] public List<string> GameAssemblyRoots { get; set; } = new();
+    /// <summary>
+    /// Absolute path of the real mod folder. The Scanner walks it to tell assemblies from other files by content: a
+    /// file with a non-assembly name that starts like a PE, ELF or Mach-O image is reported as uncovered code. At
+    /// most a header of each file is read; links are not followed; the path is not echoed in the report. Without it
+    /// no survey runs; a path that is relative or missing is reported as an unavailable survey.
+    /// </summary>
+    [JsonPropertyName("modRoot")] public string? ModRoot { get; set; }
     /// <summary>Per-input SHA-256 from the main process, echoed in the report.</summary>
     [JsonPropertyName("fingerprints")] public Dictionary<string, string> Fingerprints { get; set; } = new();
     [JsonPropertyName("capabilities")] public CapabilityInput Capabilities { get; set; } = new();

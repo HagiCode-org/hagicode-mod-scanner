@@ -186,6 +186,28 @@ public static class ScanEngine
             reasons.Add(new ReasonEntry { Code = "native-binary-uncovered", Path = native });
         }
 
+        var survey = ModFolderSurvey.Run(request.ModRoot);
+        if (request.ModRoot is not null && !survey.Surveyed)
+        {
+            reasons.Add(new ReasonEntry { Code = "folder-survey-unavailable" });
+        }
+
+        foreach (var code in survey.CodeFiles)
+        {
+            report.Coverage.NativeFiles.Add(new NativeEntry { Path = code.Path, Reason = code.Reason });
+            reasons.Add(new ReasonEntry { Code = code.Reason, Path = code.Path });
+        }
+
+        if (survey.Truncated)
+        {
+            reasons.Add(new ReasonEntry { Code = "folder-survey-limit", Detail = ModFolderSurvey.MaxEntries.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        }
+
+        if (survey.Unreadable > 0)
+        {
+            reasons.Add(new ReasonEntry { Code = "folder-survey-unreadable", Detail = survey.Unreadable.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        }
+
         report.Findings = BuildFindings(hits, request, rules, report, reasons);
         Finish(report, request, reasons, scopeAvailable);
         return report;
