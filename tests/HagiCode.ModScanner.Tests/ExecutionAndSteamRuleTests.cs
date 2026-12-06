@@ -290,7 +290,11 @@ public class ExecutionAndSteamRuleTests
         Assert.Equal(["SD-FILE-001", "SD-REFLECT-003"], Ids(report, "TypeofFileDelete"));
         Assert.Empty(Ids(report, "TypeofGameType"));
         Assert.Equal(["SD-REFLECT-003"], Ids(report, "ComputedReceiver"));
-        Assert.Equal(["SD-FILE-001", "SD-REFLECT-003"], Ids(report, "ViaLocal"));
+        // SD-REFLECT-003 folds the same target in one assembly into one finding at the first method; the other
+        // method keeps its own SD-FILE-001 finding.
+        Assert.Equal(["SD-FILE-001"], Ids(report, "ViaLocal"));
+        var folded = Assert.Single(report.Findings, f => f.Method.Name == "TypeofFileDelete" && f.RuleId == "SD-REFLECT-003");
+        Assert.Equal(2, folded.Occurrences);
     }
 
     [Fact]

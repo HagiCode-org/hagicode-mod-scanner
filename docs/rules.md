@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.7.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.8.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -12,6 +12,7 @@ Every finding names its rule, category, assembly, method, IL offset and matched 
 | `tags` | `attack:T1027`, `mbc:C0027.001` | MITRE ATT&CK and Malware Behavior Catalog identifiers the rule is filed under. |
 | `source` | `capa-rules: send keystrokes` | The outside library and rule the finding was inherited from. Absent for rules written here. |
 | `gameVerdict` | `refused`, `retiring` | What the game's own mod loader does with this evidence. `refused`: it will not enable the mod. `retiring`: allowed today, announced for removal. Absent when the pack records no verdict for the report's game. |
+| `occurrences` | integer | How many matches of this rule and matched target in the same assembly the finding stands for. The finding names the first one (lowest method token, then IL offset). Absent when the finding is a single match. See [Folded findings](#folded-findings). |
 
 Verdicts are recorded per game (`gameVerdicts` on a rule), and rules may also carry per-game `gameSeverities` overrides. Today only `probably-stolen` has verdicts, taken from that game's in-game mod scanner. `duckov` has none, so its findings carry a severity only.
 
@@ -44,22 +45,30 @@ Callers may set `role: "library"` on bundled third-party dependency entries in `
 
 A more specific rule on the same instruction suppresses a less specific one (`suppressedBy`), so a single call is reported once.
 
+### Folded findings
+
+Four rules that match many harmless calls are marked `foldPerTarget` in the pack: `SD-FILE-002` (read-only file access), `SD-NET-002` (other network calls), `SD-DYNLOAD-002` (dynamic code) and `SD-REFLECT-003` (computed reflection). Within one assembly, matches of one of these rules with the same `matchedTarget` become one finding at the first location, with `occurrences` giving the count. Different targets stay separate findings, so `File.Exists` and `File.ReadAllText` are still two lines. Destructive and write calls (`SD-FILE-001`) and every other rule are never folded. The number of matches is unchanged; only the repetition is. On 1,114 real Workshop mods the four rules went from 15,703 findings to 4,446, and the whole report set from 19,599 findings to 7,845 together with the Costura and `SD-CAPA-017` changes below.
+
+`SD-CAPA-017` (capa's "generate method via reflection") matches the call that creates a dynamic method. It no longer matches each `ILGenerator.Emit*` call, which `SD-DYNLOAD-002` already leaves out because a dynamic method writes hundreds of them. `scripts/import-capa-rules.py` drops `System.Reflection.Emit.ILGenerator` for the same reason, so a refresh does not bring them back.
+
 ## Obfuscation and unscannable code
 
 | Rule | Trigger |
 | --- | --- |
 | `SD-OBFUSC-001` | A method body that does not decode as valid IL. |
-| `SD-OBFUSC-002` | A resource of unknown format, at least 512 bytes, with entropy above 7.5 bits per byte. Text and known media (PNG, JPEG and similar) are not flagged. |
+| `SD-OBFUSC-002` | A resource of unknown format, at least 512 bytes, with entropy above 7.5 bits per byte. Text and known media (PNG, JPEG and similar) are not flagged. `critical` for a game whose loader refuses it (`probably-stolen`), and where the same assembly also has another concealment finding (`SD-OBFUSC-003`, `-004`, `-006`), a structural one (`SD-OBFUSC-009`, `-010`) or a way to load code (`SD-DYNLOAD-001`, `-003`, `SD-PAYLOAD-001`). On its own, for a game with no verdict, it is a `warning` (`standaloneSeverity`): mods also ship their own binary formats, such as mesh and motion data, which look like ciphertext by entropy. |
 | `SD-OBFUSC-003` | The same test applied to static field data (`FieldRVA`). |
 | `SD-OBFUSC-004` | A base64 string constant of 1024 characters or more. |
 | `SD-OBFUSC-005` | At least 10 identifiers, a quarter or more unreadable (control, invisible or private-use characters). |
 | `SD-OBFUSC-006` | An obfuscator marker type or namespace (ConfuserEx, SmartAssembly, Eazfuscator, Sans_Protector and similar). |
-| `SD-OBFUSC-007` | A packed archive resource (ZIP, GZip or Costura `.compressed`), `warning` by default and `critical` (`refused`) for `probably-stolen`. |
+| `SD-OBFUSC-007` | A packed archive resource (ZIP, GZip or Costura `.compressed`), `warning` by default and `critical` (`refused`) for `probably-stolen`. A GZip resource whose unpacked start is known media or plain text (a `.json.gz`, audio) is not reported. A Costura archive is unpacked in memory (see below). |
 | `SD-OBFUSC-008` | Static `<PrivateImplementationDetails>` data under 4 KB with entropy between 7.5 and 7.75 (`notice`, such as compiled lookup tables). |
 | `SD-OBFUSC-009` | At least 50 identifiers, and one of three renaming patterns is common: sequential names (`Class12`, `Struct3`, `method_7`, `smethod_2`, `int_5`) in 25% or more; random-looking names (`wI0WeGLh8V`, `m_` plus a 32-digit hex GUID) in 20% or more; two- or three-letter mixed-case names (`aBM`, `Vy`) in 20% or more. Compiler data holders (`<PrivateImplementationDetails>`, `__StaticArrayInitTypeSize`), names starting with `<`, special-name and overriding methods are not counted. `warning`, one finding per assembly. |
 | `SD-OBFUSC-010` | A method with a dispatcher: a `switch` that at least four unconditional jumps return to, where most of those jumps end in a state update (a constant, a store, or arithmetic on the state). This is how ConfuserEx and similar obfuscators flatten a method's control flow so a decompiler shows one big loop. `warning`, one finding per assembly that names the first method and how many were flattened. |
 
 `SD-OBFUSC-009` and `SD-OBFUSC-010` are `warning` on their own. They become `critical` when the same assembly also has a concealment finding (`SD-OBFUSC-002`, `-003`, `-004` or `-006`: packed data, an overlong base64 string or an obfuscator marker) or when both of them match. A name pattern or a dispatcher alone can be an author's habit; two independent signs cannot. The finding's `matchedTarget` then ends with `[corroborated by <rule ids>]`. Only the severity changes: no game verdict is added.
+
+**Costura.** Costura.Fody embeds libraries in a mod as deflate-compressed resources named `costura.<name>.dll.compressed`. The Scanner unpacks each one in memory (at most 64 MB packed and 256 MB unpacked) and judges it by what it is: a library whose unpacked SHA-256 is on the [allowlist](#allowlist) is trusted like a loose copy (silent, or reported once under its `reportAs` rule, so a bundled Harmony still leaves `SD-PAYLOAD-002`); debug symbols are ignored; a library that is not on the allowlist is not scanned, and all of them in one assembly are reported as **one** `SD-OBFUSC-007` finding that gives the count and the first five names. A resource that does not unpack to a library is reported on its own, as before. An embedded library is never given a name-based pass: only its digest counts.
 
 Any `obfuscation` finding adds the coverage reason `obfuscation-suspected` to its target, with the rule IDs as detail, and the report's coverage becomes `partial`. The thresholds of `SD-OBFUSC-001..008` come from the game's own scanner. The thresholds of `SD-OBFUSC-009` and `SD-OBFUSC-010` were set against about 1,400 assemblies from Steam Workshop mods for Escape from Duckov and Probably Stolen: the highest value among mods with readable code is 17% for random-looking names (in a 30-name assembly), 8% for short names and 0% for sequential names, and none of those mods has a flattened method.
 
@@ -77,6 +86,10 @@ Part of the pack comes from an outside library instead of being written here. Th
 
 To refresh: clone capa-rules, run `python3 scripts/import-capa-rules.py <checkout>`, review the diff, bump `ruleSetVersion`. Ids stay stable by capa rule name. The importer reports what it skipped: of the capa rules it read, 644 are in namespaces the Scanner does not grade, 357 need more than an `or` of APIs (several features together, byte patterns, native APIs), and 17 are native API names or whole-class matches that would be too broad. Most of capa's value is in those native and combined rules, so the import is small by design.
 
+## Libraries the mod does not ship
+
+`knownLibraryReferences` in the pack lists well-known libraries a mod may reference without shipping them; today `0Harmony`. A reference to one that nothing in the scan supplies is listed in the report's `coverage.knownLibraryReferences` (assembly and referencing file) and does not add the `reference-unresolved` reason, so it no longer makes coverage `partial` by itself. The mod's own calls into the library are matched by name as before. Any other unresolved reference still makes coverage partial. On the same 1,114 mods, 90 reports that were partial only because of `0Harmony` became complete.
+
 ## Coverage reasons for unreadable code
 
 An assembly the Scanner can open but not read in full stays `analyzed` and the report says what was skipped. Each reason is one entry per assembly, with a count in `detail`:
@@ -91,7 +104,7 @@ An assembly the Scanner can open but not read in full stays `analyzed` and the r
 
 The `allowlist` block at the end of the rule pack lists binaries that were checked byte for byte against their publisher's build. It keeps well-known libraries, mainly Harmony and MonoMod, from burying a mod's own code under thousands of findings and from being reported as unknown payloads (the native `exhelper_*` helpers inside `0Harmony.dll` are one example).
 
-An entry matches by **SHA-256 of the whole file** and by nothing else: not the file name, the assembly name or the version string. A copy with one changed byte is a different file and is scanned like any other.
+An entry matches by **SHA-256 of the whole file** (or of the unpacked bytes of a Costura resource) and by nothing else: not the file name, the assembly name or the version string. A copy with one changed byte is a different file and is scanned like any other.
 
 | Field | Meaning |
 | --- | --- |

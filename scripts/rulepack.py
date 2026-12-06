@@ -4,6 +4,7 @@ One rule per block, one key per line, short lists inline, one match entry per li
 rule-library importer so a regenerated pack diffs cleanly.
 """
 import json
+import os
 
 
 def _inline(value):
@@ -31,7 +32,12 @@ def _rule(rule, indent="    "):
     return indent + "{\n" + ",\n".join(lines) + "\n" + indent + "}"
 
 
-def dumps(pack):
+ALLOWLIST_MARKER = '  "allowlist": ['
+
+
+def dumps(pack, tail=None):
+    """`tail` is the text of the allowlist block, from its marker to the end of the file. The allowlist is kept as it is
+    (scripts/allowlist.py owns it), so regenerating the rules never drops it."""
     parts = ["{\n", f'  "schemaVersion": {pack["schemaVersion"]},\n', f'  "ruleSetVersion": {json.dumps(pack["ruleSetVersion"])},\n']
     parts.append('  "rules": [\n' + ",\n".join(_rule(r) for r in pack["rules"]) + "\n  ],\n")
     mappings = pack["capabilityMappings"]
@@ -43,7 +49,10 @@ def dumps(pack):
         else:
             games.append(f"    {json.dumps(game)}: {{}}")
     parts.append('  "capabilityMappings": {\n' + ",\n".join(games) + "\n  },\n")
-    parts.append(f'  "trustedReferencePrefixes": {_inline(pack["trustedReferencePrefixes"])}\n}}\n')
+    parts.append(f'  "trustedReferencePrefixes": {_inline(pack["trustedReferencePrefixes"])}')
+    if "knownLibraryReferences" in pack:
+        parts.append(f',\n  "knownLibraryReferences": {_inline(pack["knownLibraryReferences"])}')
+    parts.append(",\n" + tail if tail else "\n}\n")
     return "".join(parts)
 
 
@@ -53,5 +62,12 @@ def load(path):
 
 
 def save(path, pack):
+    tail = None
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        at = text.find(ALLOWLIST_MARKER)
+        if at >= 0:
+            tail = text[at:]
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(dumps(pack))
+        f.write(dumps(pack, tail))

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.7.0",
+  "ruleSetVersion": "1.8.0",
   "rules": [
     {
       "id": "SD-PROCESS-001",
@@ -64,6 +64,7 @@
       "explanationKey": "scan.rule.files.other",
       "kind": "call",
       "severity": "notice",
+      "foldPerTarget": true,
       "suppressedBy": [ "SD-FILE-001" ],
       "match": [
         { "type": "System.IO.File" },
@@ -118,6 +119,7 @@
       "explanationKey": "scan.rule.network.other",
       "kind": "call",
       "severity": "warning",
+      "foldPerTarget": true,
       "suppressedBy": [ "SD-NET-001" ],
       "match": [
         { "typePrefixes": [ "System.Net.", "UnityEngine.Networking.UnityWebRequest", "Steamworks.SteamHTTP", "Steamworks.SteamNetworking", "Steamworks.SteamNetworkingSockets", "Steamworks.SteamNetworkingMessages", "WebSocketSharp.WebSocket", "WebSocketSharp.Server.", "LiteNetLib.NetManager" ], "excludeTypes": [ "System.Net.WebUtility", "System.Net.IPAddress", "System.Net.IPEndPoint" ], "excludeTypePrefixes": [ "System.Net.Mime." ] },
@@ -143,6 +145,7 @@
       "explanationKey": "scan.rule.dynamic.other",
       "kind": "call",
       "severity": "warning",
+      "foldPerTarget": true,
       "gameVerdicts": { "probably-stolen": "retiring" },
       "suppressedBy": [ "SD-DYNLOAD-001" ],
       "match": [
@@ -245,6 +248,7 @@
       "explanationKey": "scan.rule.reflection.external",
       "kind": "heuristic",
       "severity": "notice",
+      "foldPerTarget": true,
       "gameSeverities": { "probably-stolen": "warning" },
       "gameVerdicts": { "probably-stolen": "retiring" },
       "detector": "computed-reflection"
@@ -395,6 +399,7 @@
       "explanationKey": "scan.rule.obfuscation.opaqueResource",
       "kind": "heuristic",
       "severity": "critical",
+      "standaloneSeverity": "warning",
       "gameVerdicts": { "probably-stolen": "refused" },
       "detector": "opaque-resource"
     },
@@ -924,8 +929,7 @@
       "suppressedBy": [ "SD-DYNLOAD-001", "SD-DYNLOAD-002" ],
       "source": { "name": "capa-rules", "license": "Apache-2.0", "url": "https://github.com/mandiant/capa-rules", "revision": "ffd03fc584e87fed57ddf225c8ab3cd0345dc8cf", "rule": "generate method via reflection in .NET" },
       "match": [
-        { "type": "System.Reflection.Emit.DynamicMethod", "methods": [ "GetILGenerator", "ctor" ] },
-        { "type": "System.Reflection.Emit.ILGenerator", "methods": [ "Emit", "EmitCall", "EmitCalli", "EmitWriteLine" ] }
+        { "type": "System.Reflection.Emit.DynamicMethod", "methods": [ "GetILGenerator", "ctor" ] }
       ]
     },
     {
@@ -967,6 +971,7 @@
     "duckov": {}
   },
   "trustedReferencePrefixes": [ "System", "mscorlib", "netstandard", "Microsoft.CSharp", "WindowsBase" ],
+  "knownLibraryReferences": [ "0Harmony" ],
   "allowlist": [
     {"id": "AL-1439861DA28C", "sha256": "1439861da28c3b3ad60395254e109e196011276e702020405c5aac1d23bc2772", "name": "0Harmony", "version": "2.0.0", "origin": "nuget:HarmonyX/2.0.0/lib/net35/0Harmony.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py add-nuget", "added": "2026-12-02", "reportAs": "SD-PAYLOAD-002"},
     {"id": "AL-3BA81209205C", "sha256": "3ba81209205c709054fd8381acabd1e55255d25f54cdd1fd3b0515674ee6b8ef", "name": "0Harmony", "version": "2.0.0", "origin": "nuget:HarmonyX/2.0.0/lib/netstandard2.1/0Harmony.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py add-nuget", "added": "2026-12-02", "reportAs": "SD-PAYLOAD-002"},
@@ -1247,6 +1252,7 @@
     {"id": "AL-C10A493F82F3", "sha256": "c10a493f82f31c155cf6c51e1a4da0ddbae7e3f7414d1a6a7eb2b70b8c5c5cc1", "name": "MonoMod.Utils", "version": "22.1.29.1", "origin": "nuget:MonoMod.Utils/22.1.29.1/lib/netstandard2.0/MonoMod.Utils.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py candidates", "added": "2026-12-02", "reportAs": "SD-PAYLOAD-002"},
     {"id": "AL-72A5B4249985", "sha256": "72a5b4249985873d7ecb160cbbed7a1e6540a38ee7618c72c64b9cb068c1438a", "name": "MonoMod.Utils", "version": "22.7.31.1", "origin": "nuget:MonoMod.Utils/22.7.31.1/lib/net5.0/MonoMod.Utils.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py candidates", "added": "2026-12-02", "reportAs": "SD-PAYLOAD-002"},
     {"id": "AL-C7A00D1BFB79", "sha256": "c7a00d1bfb793ad039cecdf4bcf7fb90f6a3a6a6dd96d8fd43f765f7eadc8b86", "name": "NetSerializer", "version": "4.1.1", "origin": "nuget:NetSerializer/4.1.1/lib/net45/NetSerializer.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py candidates", "added": "2026-12-02"},
-    {"id": "AL-27EF3F046519", "sha256": "27ef3f04651914be319d3c75a890e985f7e77f9c340ad9bc7bb0b337a9730588", "name": "SixLabors.ImageSharp", "version": "3.1.11", "origin": "nuget:SixLabors.ImageSharp/3.1.11/lib/net6.0/SixLabors.ImageSharp.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py candidates", "added": "2026-12-02"}
+    {"id": "AL-27EF3F046519", "sha256": "27ef3f04651914be319d3c75a890e985f7e77f9c340ad9bc7bb0b337a9730588", "name": "SixLabors.ImageSharp", "version": "3.1.11", "origin": "nuget:SixLabors.ImageSharp/3.1.11/lib/net6.0/SixLabors.ImageSharp.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py candidates", "added": "2026-12-02"},
+    {"id": "AL-D183D69F7A7F", "sha256": "d183d69f7a7fe0fed608765d2efad7e3835bf287ef2e6fac39caf723fa01c36d", "name": "YamlDotNet", "version": "13.1.1", "origin": "nuget:YamlDotNet/13.1.1/lib/netstandard2.1/YamlDotNet.dll", "reason": "Byte-identical to the official NuGet package build; checked by allowlist.py candidates", "added": "2026-12-06"}
   ]
 }

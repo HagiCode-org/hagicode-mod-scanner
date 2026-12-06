@@ -51,6 +51,8 @@ public static class ScanEngine
         var unresolved = new SortedSet<string>(StringComparer.Ordinal);
         var unresolvedList = new List<ReferenceEntry>();
         var gameReferences = new List<ReferenceEntry>();
+        var knownLibraryReferences = new List<ReferenceEntry>();
+        var seenKnownLibraryReferences = new HashSet<string>(StringComparer.Ordinal);
         var seenGameReferences = new HashSet<string>(StringComparer.Ordinal);
 
         var targets = request.Scope?.Targets ?? new List<TargetInput>();
@@ -163,6 +165,13 @@ public static class ScanEngine
                         gameReferences.Add(new ReferenceEntry { Assembly = reference, ReferencedBy = targetPath });
                     continue;
                 }
+                else if (rules.KnownLibraryReferences.Any(p => Matches(reference, p)))
+                {
+                    // A well-known library the mod does not ship: listed, but not a reason to call coverage partial.
+                    if (seenKnownLibraryReferences.Add(reference + "\n" + targetPath))
+                        knownLibraryReferences.Add(new ReferenceEntry { Assembly = reference, ReferencedBy = targetPath });
+                    continue;
+                }
                 if (unresolved.Add(reference + "\n" + targetPath))
                     unresolvedList.Add(new ReferenceEntry { Assembly = reference, ReferencedBy = targetPath });
             }
@@ -174,6 +183,8 @@ public static class ScanEngine
         }
 
         report.Coverage.GameProvidedReferences = gameReferences.OrderBy(r => r.Assembly, StringComparer.Ordinal).ThenBy(r => r.ReferencedBy, StringComparer.Ordinal).ToList();
+        if (knownLibraryReferences.Count > 0)
+            report.Coverage.KnownLibraryReferences = knownLibraryReferences.OrderBy(r => r.Assembly, StringComparer.Ordinal).ThenBy(r => r.ReferencedBy, StringComparer.Ordinal).ToList();
         report.Coverage.UnresolvedReferences = unresolvedList.OrderBy(r => r.Assembly, StringComparer.Ordinal).ThenBy(r => r.ReferencedBy, StringComparer.Ordinal).ToList();
         foreach (var reference in report.Coverage.UnresolvedReferences)
         {
@@ -417,6 +428,58 @@ public static class ScanEngine
             .ToList();
     }
 
+    /// <summary>Rules that show an assembly can load code it does not carry in the open. Next to opaque data they are a sign of concealment.</summary>
+    private static readonly string[] LoaderRules = ["SD-DYNLOAD-001", "SD-DYNLOAD-003", "SD-PAYLOAD-001"];
+
+    /// <summary>
+    /// The severity of a hit. A rule with a <c>standaloneSeverity</c> keeps its full severity only when the assembly has
+    /// another sign of concealment or dynamic loading, or when the game records its own verdict for the rule; alone it
+    /// is graded lower, because opaque data on its own is also how mods ship their own binary formats.
+    /// </summary>
+    private static string? SeverityFor(RawHit hit, List<string> corroborated, string gameId, HashSet<string>? assemblyRules)
+    {
+        if (hit.Loose) return "notice";
+        if (corroborated.Count > 0) return "critical";
+        var rule = hit.Rule;
+        if (rule.StandaloneSeverity is not null && !rule.GameVerdicts.ContainsKey(gameId)
+            && !ConcealmentRules.Concat(StructuralRules).Concat(LoaderRules).Any(id => id != rule.Id && assemblyRules?.Contains(id) == true))
+            return rule.StandaloneSeverity;
+        return rule.GameSeverities.GetValueOrDefault(gameId) ?? rule.Severity;
+    }
+
+    /// <summary>
+    /// Folds the hits of rules marked <c>foldPerTarget</c>: one hit per assembly and matched target, the first by method
+    /// and IL offset, with the number of hits it stands for. Other rules pass through unchanged.
+    /// </summary>
+    private static List<(string Path, RawHit Hit, InspectionResult Inspection, int? Occurrences)> Fold(List<(string Path, RawHit Hit, InspectionResult Inspection)> hits)
+    {
+        var result = new List<(string, RawHit, InspectionResult, int?)>(hits.Count);
+        var groups = new Dictionary<(string, string, string), List<(string Path, RawHit Hit, InspectionResult Inspection)>>();
+        foreach (var entry in hits)
+        {
+            if (!entry.Hit.Rule.FoldPerTarget || entry.Hit.Loose)
+            {
+                result.Add((entry.Path, entry.Hit, entry.Inspection, null));
+                continue;
+            }
+
+            var key = (entry.Path, entry.Hit.Rule.Id, entry.Hit.MatchedTarget);
+            if (!groups.TryGetValue(key, out var list)) groups[key] = list = new();
+            list.Add(entry);
+        }
+
+        foreach (var list in groups.Values)
+        {
+            var first = list
+                .OrderBy(e => e.Hit.MethodToken, StringComparer.Ordinal)
+                .ThenBy(e => e.Hit.IlOffset ?? -1)
+                .First();
+            result.Add((first.Path, first.Hit, first.Inspection, list.Count > 1 ? list.Count : null));
+        }
+
+        return result;
+    }
+
     private static List<FindingResult> BuildFindings(
         List<(string Path, RawHit Hit, InspectionResult Inspection)> hits,
         ScanRequest request,
@@ -428,11 +491,11 @@ public static class ScanEngine
         var declared = new HashSet<string>(report.DeclaredCapabilities, StringComparer.OrdinalIgnoreCase);
 
         var corroboration = hits
-            .Where(h => h.Hit.Rule.Category == "obfuscation")
+            .Where(h => h.Hit.Rule.Category == "obfuscation" || LoaderRules.Contains(h.Hit.Rule.Id, StringComparer.Ordinal))
             .GroupBy(h => h.Path, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(h => h.Hit.Rule.Id).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
 
-        var findings = hits.Select(entry =>
+        var findings = Fold(hits).Select(entry =>
         {
             var hit = entry.Hit;
             var corroborated = hit.Loose ? [] : CorroboratingRules(hit.Rule, corroboration.GetValueOrDefault(entry.Path));
@@ -455,10 +518,11 @@ public static class ScanEngine
                 MatchedTarget = corroborated.Count == 0 ? hit.MatchedTarget : hit.MatchedTarget + " [corroborated by " + string.Join(", ", corroborated) + "]",
                 MetadataLocation = hit.MetadataLocation,
                 CapabilityComparison = Compare(rules, report.GameId, hit.Rule.Id, declaredKnown, declared),
-                Severity = hit.Loose ? "notice" : corroborated.Count > 0 ? "critical" : hit.Rule.GameSeverities.GetValueOrDefault(report.GameId) ?? hit.Rule.Severity,
+                Severity = SeverityFor(hit, corroborated, report.GameId, corroboration.GetValueOrDefault(entry.Path)),
                 Tags = hit.Rule.Tags.Count == 0 ? null : hit.Rule.Tags.ToList(),
                 Source = hit.Rule.Source is null ? null : hit.Rule.Source.Name + ": " + hit.Rule.Source.Rule,
                 GameVerdict = hit.Loose ? null : hit.Rule.GameVerdicts.GetValueOrDefault(report.GameId),
+                Occurrences = entry.Occurrences,
             };
         })
         .OrderBy(f => f.Assembly, StringComparer.Ordinal)

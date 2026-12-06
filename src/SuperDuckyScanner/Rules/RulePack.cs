@@ -122,6 +122,17 @@ public sealed class Rule
     public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
     /// <summary>Set for rules inherited from an outside library; null for rules written here.</summary>
     public RuleSource? Source { get; init; }
+    /// <summary>
+    /// When set, hits of this rule that match the same target in one assembly are reported as one finding: the first
+    /// location, with <c>occurrences</c> giving how many there are. Targets that differ stay separate findings.
+    /// </summary>
+    public bool FoldPerTarget { get; init; }
+    /// <summary>
+    /// The severity this rule has on its own, when no other sign of concealment or dynamic loading is in the same
+    /// assembly, for a game that records no verdict for the rule. Lower than <see cref="Severity"/>; with such a sign
+    /// the rule keeps its full severity.
+    /// </summary>
+    public string? StandaloneSeverity { get; init; }
 }
 
 /// <summary>
@@ -172,6 +183,12 @@ public sealed class RulePack
     public required IReadOnlyList<string> TrustedReferencePrefixes { get; init; }
     /// <summary>Verified binaries by lowercase SHA-256 hex. See <see cref="AllowlistEntry"/> and docs/rules.md.</summary>
     public IReadOnlyDictionary<string, AllowlistEntry> Allowlist { get; init; } = new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal);
+    /// <summary>
+    /// Well-known libraries a mod may reference without shipping them (name or name.*). An unresolved reference to one
+    /// is listed in the report's <c>knownLibraryReferences</c> and does not make coverage partial: the library is not
+    /// the mod's own code and the mod's calls into it are matched by name either way.
+    /// </summary>
+    public IReadOnlyList<string> KnownLibraryReferences { get; init; } = Array.Empty<string>();
 
     public static RulePack Load(string path)
     {
@@ -257,6 +274,11 @@ public sealed class RulePack
             if (raw.WordBoundary && kind != RuleKind.String)
                 throw new RulePackException($"rule {raw.Id} sets wordBoundary but is not a string rule");
 
+            if (raw.StandaloneSeverity is not null && !KnownSeverities.Contains(raw.StandaloneSeverity))
+                throw new RulePackException($"rule {raw.Id} has an unknown standalone severity {raw.StandaloneSeverity}");
+            if (raw.StandaloneSeverity is not null && raw.Severity is null)
+                throw new RulePackException($"rule {raw.Id} has a standalone severity but no severity");
+
             var tags = raw.Tags ?? new List<string>();
             foreach (var tag in tags)
             {
@@ -287,6 +309,8 @@ public sealed class RulePack
                 WordBoundary = raw.WordBoundary,
                 Tags = tags,
                 Source = source,
+                FoldPerTarget = raw.FoldPerTarget,
+                StandaloneSeverity = raw.StandaloneSeverity,
             });
         }
 
@@ -358,6 +382,7 @@ public sealed class RulePack
             CapabilityMappings = mappings,
             TrustedReferencePrefixes = trusted,
             Allowlist = allowlist,
+            KnownLibraryReferences = (file.KnownLibraryReferences ?? new List<string>()).ToList(),
         };
     }
 
@@ -423,6 +448,7 @@ public sealed class RulePack
         public List<RuleFile>? Rules { get; set; }
         public Dictionary<string, Dictionary<string, string>>? CapabilityMappings { get; set; }
         public List<string>? TrustedReferencePrefixes { get; set; }
+        public List<string>? KnownLibraryReferences { get; set; }
         public List<AllowlistFile>? Allowlist { get; set; }
     }
 
@@ -454,6 +480,8 @@ public sealed class RulePack
         public bool WordBoundary { get; set; }
         public List<string>? Tags { get; set; }
         public SourceFile? Source { get; set; }
+        public bool FoldPerTarget { get; set; }
+        public string? StandaloneSeverity { get; set; }
     }
 
     private sealed class SourceFile

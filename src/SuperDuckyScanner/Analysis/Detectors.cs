@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.IO.Compression;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -27,6 +28,11 @@ internal sealed class Detectors
     /// <summary>The smallest constant table worth looking at: the shortest known one (an SHA-256 round table) is 256 bytes, so this is generous.</summary>
     private const int CryptoTableMinBytes = 64;
     private const int OpaqueMaxAnalyzedBytes = 8 * 1024 * 1024;
+    /// <summary>A Costura archive larger than this, or one that unpacks to more than <see cref="CosturaMaxUnpackedBytes"/>, is not unpacked.</summary>
+    private const int CosturaMaxPackedBytes = 64 * 1024 * 1024;
+    private const long CosturaMaxUnpackedBytes = 256L * 1024 * 1024;
+    /// <summary>How many embedded library names one Costura finding lists.</summary>
+    private const int CosturaListedNames = 5;
 
     private static readonly string[] ObfuscatorMarkerTypes =
     [
@@ -111,6 +117,7 @@ internal sealed class Detectors
         var available = Math.Min(sectionRemaining, Math.Max(0L, stream.Length - dirOffset));
         if (available < 4) return;
 
+        var embeddedLibraries = new List<string>();
         foreach (var handle in reader.ManifestResources)
         {
             var resource = reader.GetManifestResource(handle);
@@ -121,7 +128,131 @@ internal sealed class Detectors
                 continue;
 
             var name = SafeString(resource.Name);
+            if (Has("packed-archive-resource") && IsCosturaArchive(name)
+                && TryJudgeCosturaLibrary(name, dirOffset + offset + 4, length, "ManifestResource:" + name, hits, embeddedLibraries))
+                continue;
             InspectStreamBlob("resource:" + name, "ManifestResource:" + name, dirOffset + offset + 4, length, "opaque-resource", hits);
+        }
+
+        if (embeddedLibraries.Count > 0)
+        {
+            var listed = string.Join(", ", embeddedLibraries.Take(CosturaListedNames));
+            var more = embeddedLibraries.Count > CosturaListedNames ? ", and " + (embeddedLibraries.Count - CosturaListedNames).ToString(CultureInfo.InvariantCulture) + " more" : "";
+            Emit("packed-archive-resource", hits,
+                "resource:costura (" + embeddedLibraries.Count.ToString(CultureInfo.InvariantCulture) + " embedded "
+                + (embeddedLibraries.Count == 1 ? "library" : "libraries") + " in a Costura archive, not on the allowlist and not scanned: " + listed + more + ")",
+                "ManifestResource:costura");
+        }
+    }
+
+    /// <summary>A Costura.Fody resource: an assembly the mod carries inside itself, deflate-compressed.</summary>
+    private static bool IsCosturaArchive(string name) =>
+        name.StartsWith("costura", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".compressed", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Unpacks one Costura resource in memory (bounded) and judges what is inside, so the archive is not reported as an
+    /// opaque blob. Returns true when the resource is dealt with: a library on the allowlist (reported once under its
+    /// <c>reportAs</c> rule, or not at all), debug data or other known media (not reported), or an executable that is
+    /// not on the allowlist (collected into <paramref name="unknownLibraries"/> for one finding per assembly). Returns
+    /// false when the resource is too large, is not valid deflate or holds something else; the caller then reports it
+    /// as before.
+    /// </summary>
+    private bool TryJudgeCosturaLibrary(string resourceName, long fileOffset, int length, string location, List<RawHit> hits, List<string> unknownLibraries)
+    {
+        if (length <= 0 || length > CosturaMaxPackedBytes) return false;
+        var packed = ReadExact(fileOffset, length);
+        if (packed is null) return false;
+
+        byte[] head;
+        string sha;
+        long unpackedLength = 0;
+        try
+        {
+            using var deflate = new DeflateStream(new MemoryStream(packed, writable: false), CompressionMode.Decompress);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            try
+            {
+                var first = true;
+                head = [];
+                int read;
+                while ((read = deflate.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (first)
+                    {
+                        head = buffer.AsSpan(0, Math.Min(read, 4096)).ToArray();
+                        first = false;
+                    }
+
+                    unpackedLength += read;
+                    if (unpackedLength > CosturaMaxUnpackedBytes) return false;
+                    hasher.AppendData(buffer, 0, read);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            if (unpackedLength == 0) return false;
+            sha = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+
+        if (IsExecutableHeader(head))
+        {
+            if (allowlist.TryGetValue(sha, out var entry))
+            {
+                if (entry.ReportAs is not null)
+                {
+                    hits.Add(AllowlistHit.For(entry,
+                        "resource:" + resourceName + " (allowlisted " + entry.Id + ": " + entry.Name + ", " + unpackedLength.ToString(CultureInfo.InvariantCulture) + " bytes, unpacked from a Costura archive)",
+                        location));
+                }
+
+                return true;
+            }
+
+            unknownLibraries.Add(CosturaLibraryName(resourceName));
+            return true;
+        }
+
+        // Debug symbols and other known media carry no code.
+        return IsKnownMedia(head);
+    }
+
+    /// <summary>"costura.yamldotnet.dll.compressed" reads as "yamldotnet.dll".</summary>
+    private static string CosturaLibraryName(string resourceName)
+    {
+        var name = resourceName;
+        var dot = name.IndexOf('.');
+        if (dot >= 0) name = name[(dot + 1)..];
+        if (name.EndsWith(".compressed", StringComparison.OrdinalIgnoreCase)) name = name[..^".compressed".Length];
+        return name;
+    }
+
+    /// <summary>
+    /// True when a GZip resource's own first bytes, once unpacked, are known media or plain text (a JSON file, audio,
+    /// an image). Compressed data of that kind is not a hidden archive. Reads only the start of the resource.
+    /// </summary>
+    internal static bool GzipHoldsKnownContent(byte[] head)
+    {
+        if (head.Length < 3 || head[0] != 0x1F || head[1] != 0x8B || head[2] != 0x08) return false;
+        try
+        {
+            using var gzip = new GZipStream(new MemoryStream(head, writable: false), CompressionMode.Decompress);
+            var inner = new byte[256];
+            var total = 0;
+            int read;
+            while (total < inner.Length && (read = gzip.Read(inner, total, inner.Length - total)) > 0) total += read;
+            return total >= 4 && IsKnownMedia(inner.AsSpan(0, total).ToArray());
+        }
+        catch (InvalidDataException)
+        {
+            return false;
         }
     }
 
@@ -199,7 +330,7 @@ internal sealed class Detectors
         {
             EmitExecutableResource(target, location, length, () => TryHashStreamRange(fileOffset, length), hits);
         }
-        else if (!IsKnownMedia(head) && length >= OpaqueMinBytes)
+        else if (!IsKnownMedia(head) && !GzipHoldsKnownContent(head) && length >= OpaqueMinBytes)
         {
             var detector = opaqueDetector == "opaque-resource" && Has("packed-archive-resource") && IsPackedArchive(target, head)
                 ? "packed-archive-resource"
@@ -219,7 +350,7 @@ internal sealed class Detectors
                 () => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant(),
                 hits);
         }
-        else if (!IsKnownMedia(data) && data.Length >= OpaqueMinBytes)
+        else if (!IsKnownMedia(data) && !GzipHoldsKnownContent(data) && data.Length >= OpaqueMinBytes)
         {
             if (data.Length > OpaqueMaxAnalyzedBytes)
             {

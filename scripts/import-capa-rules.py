@@ -50,6 +50,11 @@ POLICY = [
     ("anti-analysis", "anti-analysis", "warning"),
 ]
 
+# Types whose members are emitted once per IL instruction or opcode. A capa rule that lists them reports every
+# instruction a dynamic method writes (hundreds per mod); the hand-written SD-DYNLOAD-002 leaves them out for the same
+# reason, so the import does too. The rule still matches the call that creates the dynamic method.
+PER_INSTRUCTION_TYPES = {"System.Reflection.Emit.ILGenerator"}
+
 TAG_ID = re.compile(r"\[([A-Za-z0-9.]+)\]\s*$")
 
 
@@ -93,6 +98,8 @@ def to_matches(features):
             return None  # a whole-class match is too broad: every member of the type would be reported
     matches = []
     for type_name in sorted(by_type):
+        if type_name in PER_INSTRUCTION_TYPES:
+            continue
         methods = by_type[type_name]
         entry = {"type": type_name}
         if methods:

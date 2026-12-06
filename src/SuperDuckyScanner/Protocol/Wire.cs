@@ -151,6 +151,11 @@ public sealed class CoverageResult
     [JsonPropertyName("skippedEntries")] public int SkippedEntries { get; set; }
     [JsonPropertyName("unresolvedReferences")] public List<ReferenceEntry> UnresolvedReferences { get; set; } = new();
     [JsonPropertyName("gameProvidedReferences")] public List<ReferenceEntry> GameProvidedReferences { get; set; } = new();
+    /// <summary>
+    /// References to well-known libraries (such as 0Harmony) that the mod does not ship. Listed, but they are not a
+    /// coverage reason: the library is not the mod's own code. Absent when the pack names none or none is referenced.
+    /// </summary>
+    [JsonPropertyName("knownLibraryReferences")] public List<ReferenceEntry>? KnownLibraryReferences { get; set; }
     [JsonPropertyName("nativeFiles")] public List<NativeEntry> NativeFiles { get; set; } = new();
 }
 
@@ -198,6 +203,11 @@ public sealed class FindingResult
     [JsonPropertyName("tags")] public List<string>? Tags { get; set; }
     /// <summary>The outside rule library and rule this finding was inherited from, such as "capa-rules: send keystrokes". Absent for rules written here.</summary>
     [JsonPropertyName("source")] public string? Source { get; set; }
+    /// <summary>
+    /// How many matches of this rule and target in the same assembly this finding stands for, when the rule folds them
+    /// (the finding then names the first one). Absent when the finding is a single match.
+    /// </summary>
+    [JsonPropertyName("occurrences")] public int? Occurrences { get; set; }
 }
 
 public sealed class Diagnostic
