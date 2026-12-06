@@ -5,7 +5,7 @@
     and the win-x64 / linux-x64 release assets are all built from it, and a release tag must be v<Version>.
   -->
   <PropertyGroup>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
