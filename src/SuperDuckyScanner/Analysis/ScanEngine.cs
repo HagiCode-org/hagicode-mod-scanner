@@ -45,6 +45,7 @@ public static class ScanEngine
 
         var trusted = rules.TrustedReferencePrefixes;
         var gameProvided = request.GameProvidedReferences ?? new List<string>();
+        var gameAssemblyNames = ListGameAssemblyNames(request.GameAssemblyRoots);
 
         var hits = new List<(string Path, RawHit Hit, InspectionResult Inspection)>();
         var unresolved = new SortedSet<string>(StringComparer.Ordinal);
@@ -156,7 +157,7 @@ public static class ScanEngine
                 {
                     reasons.Add(new ReasonEntry { Code = "reference-ambiguous", Path = targetPath, Detail = reference });
                 }
-                else if (gameProvided.Any(p => Matches(reference, p)))
+                else if (gameAssemblyNames.Contains(reference) || gameProvided.Any(p => Matches(reference, p)))
                 {
                     if (seenGameReferences.Add(reference + "\n" + targetPath))
                         gameReferences.Add(new ReferenceEntry { Assembly = reference, ReferencedBy = targetPath });
@@ -334,6 +335,38 @@ public static class ScanEngine
             reason = "access-denied";
             return null;
         }
+    }
+
+    /// <summary>Most files read from the game directories; a game has a few hundred assemblies, so this is generous.</summary>
+    private const int MaxGameAssemblyFiles = 4096;
+
+    /// <summary>
+    /// The assembly names (file name without <c>.dll</c>) found at the top level of the given game directories.
+    /// Names only: the files are neither opened nor loaded. A directory that is relative, missing or unreadable is
+    /// skipped, because a game that is not installed must not fail a scan.
+    /// </summary>
+    private static HashSet<string> ListGameAssemblyNames(IReadOnlyList<string>? roots)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = 0;
+        foreach (var directory in roots ?? Array.Empty<string>())
+        {
+            if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathRooted(directory)) continue;
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(directory, "*.dll", SearchOption.TopDirectoryOnly))
+                {
+                    if (++seen > MaxGameAssemblyFiles) return names;
+                    names.Add(Path.GetFileNameWithoutExtension(file));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // Not installed or not readable: the references stay unresolved, as without the directory.
+            }
+        }
+
+        return names;
     }
 
     private static bool IsTrusted(string assembly, IReadOnlyList<string> prefixes) =>

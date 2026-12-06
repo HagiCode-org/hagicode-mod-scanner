@@ -82,6 +82,13 @@ public sealed class ScanRequest
     [JsonPropertyName("nativeFiles")] public List<string> NativeFiles { get; set; } = new();
     /// <summary>Reference assembly name prefixes the game supplies at run time. Recorded, not resolved.</summary>
     [JsonPropertyName("gameProvidedReferences")] public List<string> GameProvidedReferences { get; set; } = new();
+    /// <summary>
+    /// Absolute directories of the game's own managed assemblies (for example the game's Managed folder). A reference
+    /// whose name is a <c>*.dll</c> in one of them counts as game-provided. Only file names are listed: nothing in
+    /// these directories is read or loaded, and the paths are not echoed in the report. A relative, missing or
+    /// unreadable directory is skipped without an error.
+    /// </summary>
+    [JsonPropertyName("gameAssemblyRoots")] public List<string> GameAssemblyRoots { get; set; } = new();
     /// <summary>Per-input SHA-256 from the main process, echoed in the report.</summary>
     [JsonPropertyName("fingerprints")] public Dictionary<string, string> Fingerprints { get; set; } = new();
     [JsonPropertyName("capabilities")] public CapabilityInput Capabilities { get; set; } = new();

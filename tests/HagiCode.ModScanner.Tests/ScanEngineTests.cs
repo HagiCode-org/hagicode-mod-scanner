@@ -214,6 +214,57 @@ public class ScanEngineTests
     }
 
     [Fact]
+    public void GameAssemblyRootsMakeTheAssembliesInThemGameProvided()
+    {
+        var root = Fixtures.NewRoot();
+        var dep = Fixtures.BuildDependency(Path.Combine(root, "Dep.dll"));
+        Fixtures.BuildUser(Path.Combine(root, "User.dll"), dep);
+        var game = Fixtures.NewRoot();
+        Fixtures.WriteBytes(Path.Combine(game, "Dep.dll"), "not read, only listed");
+
+        var request = Fixtures.Request(root, "declared", [Fixtures.Captured("User.dll")]);
+        request.GameAssemblyRoots = [game];
+        var report = Scan(request);
+
+        Assert.Equal("complete", report.Coverage.Status);
+        Assert.Empty(report.Coverage.UnresolvedReferences);
+        Assert.DoesNotContain(report.Coverage.Reasons, r => r.Code == "reference-unresolved");
+        Assert.Equal("Dep", Assert.Single(report.Coverage.GameProvidedReferences).Assembly);
+    }
+
+    [Fact]
+    public void AssemblyMissingFromTheGameAssemblyRootsStaysUnresolved()
+    {
+        var root = Fixtures.NewRoot();
+        var dep = Fixtures.BuildDependency(Path.Combine(root, "Dep.dll"));
+        Fixtures.BuildUser(Path.Combine(root, "User.dll"), dep);
+        var game = Fixtures.NewRoot();
+        Fixtures.WriteBytes(Path.Combine(game, "Other.dll"), "unrelated");
+
+        var request = Fixtures.Request(root, "declared", [Fixtures.Captured("User.dll")]);
+        request.GameAssemblyRoots = [game];
+        var report = Scan(request);
+
+        Assert.Equal("Dep", Assert.Single(report.Coverage.UnresolvedReferences).Assembly);
+        Assert.Empty(report.Coverage.GameProvidedReferences);
+    }
+
+    [Fact]
+    public void MissingOrRelativeGameAssemblyRootsAreSkippedWithoutFailingTheScan()
+    {
+        var root = Fixtures.NewRoot();
+        var dep = Fixtures.BuildDependency(Path.Combine(root, "Dep.dll"));
+        Fixtures.BuildUser(Path.Combine(root, "User.dll"), dep);
+
+        var request = Fixtures.Request(root, "declared", [Fixtures.Captured("User.dll")]);
+        request.GameAssemblyRoots = [Path.Combine(Fixtures.NewRoot(), "not-installed"), "relative/Managed", ""];
+        var report = Scan(request);
+
+        Assert.Equal("completed", report.Outcome);
+        Assert.Equal("Dep", Assert.Single(report.Coverage.UnresolvedReferences).Assembly);
+    }
+
+    [Fact]
     public void MissingTargetFailsWhenNothingElseCanBeRead()
     {
         var root = Fixtures.NewRoot();
