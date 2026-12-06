@@ -9,7 +9,7 @@ namespace SuperDucky.Scanner.Analysis;
 /// </summary>
 public static class ScanEngine
 {
-    public const long DefaultMaxAssemblyBytes = 256L * 1024 * 1024;
+    public const long DefaultMaxAssemblyBytes = 512L * 1024 * 1024;
     public const long HardMaxAssemblyBytes = 512L * 1024 * 1024;
     public const int MaxFindings = 5000;
     /// <summary>Dependency candidates beyond this count are not read; the gap is reported.</summary>
