@@ -31,6 +31,7 @@ internal sealed class RawAssembly
     private readonly MethodBodyStreamEncoder bodies;
     private readonly Dictionary<string, AssemblyReferenceHandle> assemblies = new();
     private readonly Dictionary<(string, string, string), TypeReferenceHandle> types = new();
+    private readonly List<(TypeDefinitionHandle Nested, TypeDefinitionHandle Outer)> nestings = new();
     private int nextMethod = 1;
     private int nextField = 1;
     private bool built;
@@ -86,19 +87,27 @@ internal sealed class RawAssembly
         md.AddManifestResource(ManifestResourceAttributes.Public, md.GetOrAddString(resourceName), default, (uint)offset);
     }
 
-    /// <summary>Adds a class whose members are defined by <paramref name="define"/>.</summary>
-    public void Class(string ns, string className, Action<ClassScope> define, TypeReferenceHandle? baseType = null)
+    /// <summary>
+    /// Adds a class whose members are defined by <paramref name="define"/>. With <paramref name="enclosing"/> the class is
+    /// nested in that type, the way the compiler nests an async or iterator state machine (<c>&lt;Run&gt;d__0</c>).
+    /// Define the enclosing class first.
+    /// </summary>
+    public TypeDefinitionHandle Class(string ns, string className, Action<ClassScope> define, TypeReferenceHandle? baseType = null, TypeDefinitionHandle? enclosing = null)
     {
         var firstMethod = nextMethod;
         var firstField = nextField;
         define(new ClassScope(this));
-        md.AddTypeDefinition(
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
-            md.GetOrAddString(ns),
+        var handle = md.AddTypeDefinition(
+            enclosing is null
+                ? TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed
+                : TypeAttributes.NestedPrivate | TypeAttributes.Class | TypeAttributes.Sealed,
+            md.GetOrAddString(enclosing is null ? ns : ""),
             md.GetOrAddString(className),
             baseType ?? Type("System.Runtime", "System", "Object"),
             MetadataTokens.FieldDefinitionHandle(firstField),
             MetadataTokens.MethodDefinitionHandle(firstMethod));
+        if (enclosing is not null) nestings.Add((handle, enclosing.Value));
+        return handle;
     }
 
     /// <summary>Adds a value type with an explicit size, the shape the compiler uses for static array data.</summary>
@@ -119,6 +128,8 @@ internal sealed class RawAssembly
     {
         if (built) throw new InvalidOperationException("already built");
         built = true;
+        // The NestedClass table must be sorted by the nested type.
+        foreach (var (nested, outer) in nestings.OrderBy(n => MetadataTokens.GetRowNumber(n.Nested))) md.AddNestedType(nested, outer);
         var pe = new ManagedPEBuilder(
             PEHeaderBuilder.CreateLibraryHeader(),
             new MetadataRootBuilder(md),

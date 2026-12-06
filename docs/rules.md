@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.8.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.8.1`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -28,7 +28,7 @@ Callers may set `role: "library"` on bundled third-party dependency entries in `
 | `SD-DYNLOAD-001..004` | `dynamic-code` | Assembly loading, `System.Reflection.Emit`, expression compilation, `Activator.CreateInstance` by name, native `LoadLibrary`/`dlopen` P/Invokes, and non-`None` `Newtonsoft.Json` `TypeNameHandling`. `Activator.CreateInstance(Type)` is not matched. |
 | `SD-PINVOKE-001`, `SD-NATIVE-001..003` | `native` | P/Invoke declarations, `Marshal` calls, `calli`, pointer-typed signatures and fields. |
 | `SD-REFLECT-001..003` | `reflection-external` | Reflection that reaches a runtime, engine or patch-library type, and reflection with a computed type name. The member looked up is also run against the call rules, so `typeof(File).GetMethod("Delete")` reads like `File.Delete`. |
-| `SD-THREAD-001` | `threads` | New threads and `Task.Run`. |
+| `SD-THREAD-001` | `threads` | New threads and `Task.Run`. `Task.Delay` is not listed: it only waits on a timer. |
 | `SD-STEAM-001..007` | `steam`, `steam-auth` | Steamworks calls. Read-only use is a `notice`. Account calls, workshop writes, native `steam_api` imports and Steam internals strings are `critical` and `refused` for Probably Stolen. Voice capture (`SD-STEAM-007`: `StartVoiceRecording`, `GetVoice`, `GetAvailableVoice`) is a `warning`, and `critical`/`refused` for Probably Stolen as before. `ModHelper` auth tickets are a `warning`. |
 | `SD-CRED-001` | `credential-access` | String constants naming browser or wallet credential stores. A name counts in full only as a whole path word (`wordBoundary`): `/Cookies` does, `/CookieSpirit` does not. A match inside a longer word is still reported, as a `notice` with no game verdict. |
 | `SD-PAYLOAD-001/002` | `payload` | An embedded executable (MZ, ELF, Mach-O), and a bundled Harmony, MonoMod or Cecil. An embedded executable or a scanned assembly that is on the [allowlist](#allowlist) (unmodified official builds) is not an unknown payload: it reports once under `SD-PAYLOAD-002` (`notice` by default, `critical`/`refused` for `probably-stolen`). |

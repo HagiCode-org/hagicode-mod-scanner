@@ -166,6 +166,12 @@ public sealed class MethodLocation
     [JsonPropertyName("signature")] public string Signature { get; set; } = "";
     /// <summary>Hex metadata token of the containing MethodDef, for example 0x06000012.</summary>
     [JsonPropertyName("token")] public string Token { get; set; } = "";
+    /// <summary>
+    /// Set when the code sits in a compiler-generated state machine (an async method or an iterator):
+    /// <c>declaringType</c> and <c>name</c> then name the method the author wrote, and this holds the generated
+    /// type and method that carry the code, for example <c>Fx.Entry/&lt;Run&gt;d__0.MoveNext</c>. Absent otherwise.
+    /// </summary>
+    [JsonPropertyName("generatedFrom")] public string? GeneratedFrom { get; set; }
 }
 
 public sealed class CapabilityComparison

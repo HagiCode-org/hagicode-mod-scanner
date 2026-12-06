@@ -16,7 +16,7 @@ public class RulePackTests
     {
         var rules = Fixtures.LoadRules();
 
-        Assert.Equal("1.8.0", rules.RuleSetVersion);
+        Assert.Equal("1.8.1", rules.RuleSetVersion);
         Assert.Equal("process", rules.MappedCapability("probably-stolen", "SD-PROCESS-001"));
         Assert.Null(rules.MappedCapability("duckov", "SD-PROCESS-001"));
         Assert.Null(rules.MappedCapability("duckov", "SD-STEAM-001"));

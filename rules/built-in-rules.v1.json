@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.8.0",
+  "ruleSetVersion": "1.8.1",
   "rules": [
     {
       "id": "SD-PROCESS-001",
@@ -266,7 +266,7 @@
         { "type": "System.Threading.Tasks.Parallel" },
         { "type": "System.Threading.Timer" },
         { "type": "System.Timers.Timer" },
-        { "type": "System.Threading.Tasks.Task", "methods": [ "Run", ".ctor", "Start", "Delay", "ContinueWith", "RunSynchronously" ] },
+        { "type": "System.Threading.Tasks.Task", "methods": [ "Run", ".ctor", "Start", "ContinueWith", "RunSynchronously" ] },
         { "type": "System.Threading.Tasks.TaskFactory", "methods": [ "StartNew", "ContinueWhenAll", "ContinueWhenAny", "FromAsync" ] }
       ]
     },

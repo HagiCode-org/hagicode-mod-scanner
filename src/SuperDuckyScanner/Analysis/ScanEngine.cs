@@ -480,6 +480,30 @@ public static class ScanEngine
         return result;
     }
 
+    /// <summary>
+    /// Where a hit sits. Code inside an async method or an iterator is reported under the method the author wrote,
+    /// not under the compiler's state machine; the token and signature stay those of the method that holds the code,
+    /// and <c>generatedFrom</c> names that method so the evidence can still be found.
+    /// </summary>
+    private static MethodLocation Locate(RawHit hit)
+    {
+        var location = new MethodLocation
+        {
+            DeclaringType = hit.DeclaringType,
+            Name = hit.MethodName,
+            Signature = hit.MethodSignature,
+            Token = hit.MethodToken,
+        };
+        if (hit.MethodName.Length > 0 && GeneratedNames.TryResolveStateMachine(hit.DeclaringType, out var authorType, out var authorMethod))
+        {
+            location.GeneratedFrom = hit.DeclaringType + "." + hit.MethodName;
+            location.DeclaringType = authorType;
+            location.Name = authorMethod;
+        }
+
+        return location;
+    }
+
     private static List<FindingResult> BuildFindings(
         List<(string Path, RawHit Hit, InspectionResult Inspection)> hits,
         ScanRequest request,
@@ -507,13 +531,7 @@ public static class ScanEngine
                 Assembly = entry.Path,
                 ModuleName = entry.Inspection.ModuleName,
                 ModuleMvid = entry.Inspection.ModuleMvid,
-                Method = new MethodLocation
-                {
-                    DeclaringType = hit.DeclaringType,
-                    Name = hit.MethodName,
-                    Signature = hit.MethodSignature,
-                    Token = hit.MethodToken,
-                },
+                Method = Locate(hit),
                 IlOffset = hit.IlOffset,
                 MatchedTarget = corroborated.Count == 0 ? hit.MatchedTarget : hit.MatchedTarget + " [corroborated by " + string.Join(", ", corroborated) + "]",
                 MetadataLocation = hit.MetadataLocation,
