@@ -16,10 +16,10 @@ esac
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROPS="$ROOT/Directory.Build.props"
-PROPS_VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$PROPS" | head -n 1)"
 RUNTIME="$(sed -n 's:.*<RuntimeFrameworkVersion>\(.*\)</RuntimeFrameworkVersion>.*:\1:p' "$PROPS" | head -n 1)"
-if [ "$PROPS_VERSION" != "$VERSION" ]; then
-  echo "version $VERSION differs from <Version> $PROPS_VERSION in Directory.Build.props" >&2
+# The version comes from the release tag (the caller), not from Directory.Build.props; it is passed to every publish.
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+  echo "version '$VERSION' must be MAJOR.MINOR.PATCH with an optional pre-release suffix" >&2
   exit 1
 fi
 
@@ -29,7 +29,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 
 publish() {
-  dotnet publish "$ROOT/$1" -c Release -r "$RID" -p:RestoreLockedMode=true -o "$STAGE"
+  dotnet publish "$ROOT/$1" -c Release -r "$RID" -p:Version="$VERSION" -p:RestoreLockedMode=true -o "$STAGE"
 }
 publish src/SuperDuckyScanner/SuperDuckyScanner.csproj
 publish src/SuperDuckyProbe/SuperDuckyProbe.csproj

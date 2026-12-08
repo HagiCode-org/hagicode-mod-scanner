@@ -1,11 +1,13 @@
 <Project>
 
   <!--
-    Shared settings for every project in this solution. <Version> is the single lockstep version: the NuGet packages
-    and the win-x64 / linux-x64 release assets are all built from it, and a release tag must be v<Version>.
+    Shared settings for every project in this solution. The release version is not stored here: release.yml takes it
+    from the pushed tag vX.Y.Z (or the next patch after the latest tag plus -dev.<run> on main) and passes it as
+    -p:Version=..., which overrides the fallback below. The NuGet packages and the win-x64 / linux-x64 release assets
+    are all built from that one lockstep version. Local builds report the fallback.
   -->
   <PropertyGroup>
-    <Version>0.9.1</Version>
+    <Version Condition="'$(Version)' == ''">0.0.0-local</Version>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

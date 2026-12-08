@@ -2,8 +2,9 @@ name: release
 
 # Two channels, one workflow (the nuget.org Trusted Publishing policy is bound to this file name):
 #   stable  push of tag vX.Y.Z      -> verify, RID assets, NuGet packages at X.Y.Z, GitHub release with the assets
-#   dev     push to main            -> verify, NuGet packages at X.Y.Z-dev.<run_number>, no GitHub release and no assets
-# The dev version is the lockstep <Version> from Directory.Build.props plus a dev suffix, so it sorts below the stable X.Y.Z.
+#   dev     push to main            -> verify, NuGet packages at X.Y.(Z+1)-dev.<run_number>, no GitHub release and no assets
+# The stable version is the pushed tag; no version is stored in the repository. The dev version is the next patch after
+# the latest stable tag vX.Y.Z plus a dev suffix, so it sorts above X.Y.Z and below the next stable X.Y.(Z+1).
 
 on:
   push:
@@ -27,7 +28,11 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       channel: ${{ steps.version.outputs.channel }}
     steps:
+      # Full history and tags: the dev channel derives its version from the latest stable tag.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Resolve the version and channel
         id: version
@@ -35,7 +40,6 @@ jobs:
           REF: ${{ github.ref }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          BASE="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
           if [[ "$REF" == refs/tags/* ]]; then
             TAG="${REF#refs/tags/}"
             if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -43,15 +47,14 @@ jobs:
               exit 1
             fi
             VERSION="${TAG#v}"
-            if [[ "$BASE" != "$VERSION" ]]; then
-              echo "::error::Tag version $VERSION differs from <Version> $BASE in Directory.Build.props"
-              exit 1
-            fi
             CHANNEL=stable
           elif [[ "$REF" == "refs/heads/main" ]]; then
-            if [[ ! "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::<Version> '$BASE' in Directory.Build.props must be X.Y.Z to build a dev version"
-              exit 1
+            LATEST="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+            if [[ -z "$LATEST" ]]; then
+              BASE="0.0.1"
+            else
+              IFS=. read -r MAJOR MINOR PATCH <<< "${LATEST#v}"
+              BASE="$MAJOR.$MINOR.$((PATCH + 1))"
             fi
             VERSION="$BASE-dev.$RUN_NUMBER"
             CHANNEL=dev

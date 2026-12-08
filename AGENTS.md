@@ -47,7 +47,7 @@ dotnet test HagiCode.ModScanner.slnx -c Release --no-build
 
 - The scanner must stay static. Do not add any code path that executes, loads or runs the mod under analysis.
 - Findings describe what code can do, not what it does. Keep rule names, descriptions and reports in that evidence-not-verdict wording (see the README, "Scope and limits").
-- `<Version>` in `Directory.Build.props` is one lockstep version for both packages and both release assets. Change it only as part of a release, following `docs/releasing.md`. The release tag must be `v<Version>`.
+- The release version is one lockstep version for both packages and both release assets, and it comes from the release tag `vX.Y.Z` (see `docs/releasing.md`). Do not store a release version in `Directory.Build.props`; its `<Version>` is only the `0.0.0-local` fallback.
 - Warnings are errors (`TreatWarningsAsErrors` in `Directory.Build.props`). Keep the build warning-free.
 - After changing a package reference, restore each RID separately with `--force-evaluate` to refresh its lock file, as described in `docs/development.md`. CI restores with `--locked-mode`.
 - Run `tmod-extract.py` with `python3 -I`, writing into an empty directory outside the repository.

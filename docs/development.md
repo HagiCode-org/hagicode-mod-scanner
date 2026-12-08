@@ -6,7 +6,7 @@ This page covers the repository layout, how to build and test the code, and how 
 
 ```
 HagiCode.ModScanner.slnx
-Directory.Build.props        lockstep <Version>, net10.0, runtime pin 10.0.15, warnings as errors
+Directory.Build.props        fallback <Version> (release version comes from the tag), net10.0, runtime pin 10.0.15, warnings as errors
 Directory.Build.targets      roll-forward Disable for executables, package metadata, icon, package page, rules/licenses/refs staging
 global.json                  SDK 10.0.402 (latestPatch)
 assets/                      package icon (icon.png, 128x128) and the README banner (banner.png)
