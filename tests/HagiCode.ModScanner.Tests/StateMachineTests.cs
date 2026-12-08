@@ -141,7 +141,7 @@ public class StateMachineTests
     }
 
     [Fact]
-    public void TaskDelayIsNotAThreadRule()
+    public void TaskDelayIsAThreadRuleBecauseTheGameCountsItAsOne()
     {
         var asm = new RawAssembly("Mod");
         var delay = asm.Method(Rt, "System.Threading.Tasks", "Task", "Delay", Sig.Object, false, Sig.Int32);
@@ -149,7 +149,8 @@ public class StateMachineTests
 
         var report = ExecutionAndSteamRuleTests.Scan(asm);
 
-        Assert.DoesNotContain(report.Findings, f => f.RuleId == "SD-THREAD-001");
+        var finding = Assert.Single(report.Findings, f => f.RuleId == "SD-THREAD-001");
+        Assert.Equal("refused", finding.GameVerdict);
     }
 
     [Fact]
@@ -165,8 +166,9 @@ public class StateMachineTests
         var report = ScanEngine.Run(request, global::SuperDucky.Scanner.Tests.Fixtures.LoadRules(), "0.1.0");
 
         Assert.DoesNotContain(report.Findings, f => f.RuleId is "SD-OBFUSC-009" or "SD-OBFUSC-010");
-        // The await-heavy body was read: its Task.Run is found, under the method the author wrote.
-        var found = Assert.Single(report.Findings, f => f.RuleId == "SD-THREAD-001" && f.Method.Name == "Loop");
+        // The await-heavy body was read: its Task.Run is found, under the method the author wrote. Its Task.Delay
+        // calls are threads too, so the method has more than one SD-THREAD-001 finding.
+        var found = Assert.Single(report.Findings, f => f.RuleId == "SD-THREAD-001" && f.Method.Name == "Loop" && f.MatchedTarget.Contains("Run"));
         Assert.Contains("StateMachineTests/Fixtures", found.Method.DeclaringType);
         Assert.Contains("MoveNext", found.Method.GeneratedFrom);
     }

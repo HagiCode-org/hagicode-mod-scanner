@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.8.1",
+  "ruleSetVersion": "1.9.0",
   "rules": [
     {
       "id": "SD-PROCESS-001",
@@ -100,6 +100,19 @@
       ]
     },
     {
+      "id": "SD-FILE-003",
+      "category": "files",
+      "explanationKey": "scan.rule.files.helper",
+      "kind": "call",
+      "severity": "warning",
+      "match": [
+        { "type": "SaveFiles" },
+        { "type": "CsvExport", "methods": [ "ExportToFile" ] },
+        { "typePrefixes": [ "DseCecil" ] },
+        { "typePrefixes": [ "StarphaseTools.Core.JsonUtils", "JsonUtils" ], "assemblies": [ "StarphaseTools.Core" ] }
+      ]
+    },
+    {
       "id": "SD-NET-001",
       "category": "network",
       "explanationKey": "scan.rule.network",
@@ -133,7 +146,8 @@
       "explanationKey": "scan.rule.dynamic",
       "kind": "call",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
         { "type": "System.Reflection.Assembly", "methods": [ "Load", "LoadFile", "LoadFrom", "LoadWithPartialName", "UnsafeLoadFrom" ] },
         { "type": "System.Runtime.Loader.AssemblyLoadContext", "methods": [ "Load", "LoadFromAssemblyName", "LoadFromAssemblyPath", "LoadFromStream", "LoadUnmanagedDll" ] }
@@ -145,8 +159,9 @@
       "explanationKey": "scan.rule.dynamic.other",
       "kind": "call",
       "severity": "warning",
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "foldPerTarget": true,
-      "gameVerdicts": { "probably-stolen": "retiring" },
       "suppressedBy": [ "SD-DYNLOAD-001" ],
       "match": [
         { "typePrefixes": [ "System.Reflection.Emit.", "System.Runtime.Loader.", "System.CodeDom.", "Microsoft.CSharp.CSharpCodeProvider", "System.Runtime.Serialization.Formatters.", "System.Runtime.Serialization.NetDataContractSerializer" ], "excludeTypes": [ "System.Reflection.Emit.OpCode", "System.Reflection.Emit.OpCodes", "System.Reflection.Emit.ILGenerator", "System.Reflection.Emit.Label", "System.Reflection.Emit.LocalBuilder", "System.Reflection.Emit.FlowControl", "System.Reflection.Emit.OperandType", "System.Reflection.Emit.OpCodeType", "System.Reflection.Emit.StackBehaviour", "System.Reflection.Emit.PackingSize" ] },
@@ -164,6 +179,8 @@
       "explanationKey": "scan.rule.dynamic.native",
       "kind": "pinvoke",
       "severity": "warning",
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "tags": [ "attack:T1106" ],
       "match": [
         { "entries": [ "LoadLibrary", "LoadLibraryEx", "LdrLoadDll", "dlopen" ] }
@@ -175,6 +192,8 @@
       "explanationKey": "scan.rule.dynamic.jsonTypeHandling",
       "kind": "heuristic",
       "severity": "warning",
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "tags": [ "attack:T1027" ],
       "detector": "unsafe-json-type-handling"
     },
@@ -184,7 +203,8 @@
       "explanationKey": "scan.rule.native",
       "kind": "pinvoke",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "match": []
     },
     {
@@ -193,7 +213,8 @@
       "explanationKey": "scan.rule.native.interop",
       "kind": "call",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
         { "type": "System.Runtime.InteropServices.Marshal", "excludeMethods": [ "GetActiveObject", "BindToMoniker" ] },
         { "type": "System.Runtime.InteropServices.NativeLibrary" },
@@ -207,7 +228,8 @@
       "explanationKey": "scan.rule.native.calli",
       "kind": "heuristic",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "detector": "calli"
     },
     {
@@ -216,7 +238,8 @@
       "explanationKey": "scan.rule.native.pointer",
       "kind": "heuristic",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "detector": "pointer-signature"
     },
     {
@@ -225,7 +248,8 @@
       "explanationKey": "scan.rule.reflection.dynamic",
       "kind": "call",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
         { "typePrefixes": [ "Microsoft.CSharp.RuntimeBinder.", "System.Runtime.CompilerServices.CallSite" ] }
       ]
@@ -236,7 +260,8 @@
       "explanationKey": "scan.rule.reflection.com",
       "kind": "call",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
         { "type": "System.Type", "methods": [ "GetTypeFromProgID", "GetTypeFromCLSID" ] },
         { "type": "System.Runtime.InteropServices.Marshal", "methods": [ "GetActiveObject", "BindToMoniker" ] }
@@ -248,9 +273,9 @@
       "explanationKey": "scan.rule.reflection.external",
       "kind": "heuristic",
       "severity": "notice",
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "foldPerTarget": true,
-      "gameSeverities": { "probably-stolen": "warning" },
-      "gameVerdicts": { "probably-stolen": "retiring" },
       "detector": "computed-reflection"
     },
     {
@@ -259,14 +284,15 @@
       "explanationKey": "scan.rule.threads",
       "kind": "call",
       "severity": "warning",
-      "gameVerdicts": { "probably-stolen": "retiring" },
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
       "match": [
         { "type": "System.Threading.Thread", "methods": [ ".ctor", "Start" ] },
         { "type": "System.Threading.ThreadPool", "methods": [ "QueueUserWorkItem", "UnsafeQueueUserWorkItem", "RegisterWaitForSingleObject", "UnsafeRegisterWaitForSingleObject", "UnsafeQueueNativeOverlapped" ] },
         { "type": "System.Threading.Tasks.Parallel" },
         { "type": "System.Threading.Timer" },
         { "type": "System.Timers.Timer" },
-        { "type": "System.Threading.Tasks.Task", "methods": [ "Run", ".ctor", "Start", "ContinueWith", "RunSynchronously" ] },
+        { "type": "System.Threading.Tasks.Task", "methods": [ "Run", ".ctor", "Start", "Delay", "ContinueWith", "RunSynchronously" ] },
         { "type": "System.Threading.Tasks.TaskFactory", "methods": [ "StartNew", "ContinueWhenAll", "ContinueWhenAny", "FromAsync" ] }
       ]
     },
@@ -945,6 +971,44 @@
         { "type": "System.AppDomain", "methods": [ "Load" ] },
         { "type": "System.Reflection.Assembly", "methods": [ "Load", "LoadFile", "LoadFrom", "LoadWithPartialName", "ReflectionOnlyLoad", "ReflectionOnlyLoadFrom", "UnsafeLoadFrom" ] }
       ]
+    },
+    {
+      "id": "SD-PROCESS-008",
+      "category": "process",
+      "explanationKey": "scan.rule.process.shellOpen",
+      "kind": "call",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "match": [
+        { "type": "PaperEditorFiles", "methods": [ "OpenFolder", "OpenFile" ] },
+        { "type": "ModUIManager", "methods": [ "OpenModFolder" ] }
+      ]
+    },
+    {
+      "id": "SD-REFLECT-004",
+      "category": "reflection-external",
+      "explanationKey": "scan.rule.reflection.console",
+      "kind": "call",
+      "severity": "warning",
+      "gameSeverities": { "probably-stolen": "critical" },
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "match": [
+        { "typePrefixes": [ "QFSW.QC" ], "excludeMethods": [ "get_Instance", "Activate", "Deactivate", "Toggle", "LogToConsole", "ClearConsole" ] }
+      ]
+    },
+    {
+      "id": "SD-LOADER-001",
+      "category": "loader-target",
+      "explanationKey": "scan.rule.loader.trust",
+      "kind": "call",
+      "severity": "critical",
+      "gameVerdicts": { "probably-stolen": "refused" },
+      "match": [
+        { "type": "ModLoader", "methods": [ "SetModEnabled", "ReorderMods", "ForgetMod", "ApproveAndEnable", "SetDeveloperMode" ] },
+        { "type": "ModTrust", "methods": [ "Approve", "Refresh", "Revoke", "MarkStopped", "SetDeveloperMode", "StoreFolderHash" ] },
+        { "type": "ModTrustList", "methods": [ "LoadUnsigned", "TryFetchBlocking" ] },
+        { "type": "ModWorkshop", "methods": [ "Unsubscribe" ] }
+      ]
     }
   ],
   "capabilityMappings": {
@@ -966,7 +1030,9 @@
       "SD-REFLECT-003": "reflection-external",
       "SD-THREAD-001": "threads",
       "SD-STEAM-001": "steam",
-      "SD-STEAM-004": "steam-auth"
+      "SD-STEAM-004": "steam-auth",
+      "SD-FILE-003": "files",
+      "SD-DYNLOAD-004": "dynamic-code"
     },
     "duckov": {}
   },

@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.8.1`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.9.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -11,7 +11,7 @@ Every finding names its rule, category, assembly, method, IL offset and matched 
 | `severity` | `notice`, `warning`, `critical` | How much attention the evidence deserves. |
 | `tags` | `attack:T1027`, `mbc:C0027.001` | MITRE ATT&CK and Malware Behavior Catalog identifiers the rule is filed under. |
 | `source` | `capa-rules: send keystrokes` | The outside library and rule the finding was inherited from. Absent for rules written here. |
-| `gameVerdict` | `refused`, `retiring` | What the game's own mod loader does with this evidence. `refused`: it will not enable the mod. `retiring`: allowed today, announced for removal. Absent when the pack records no verdict for the report's game. |
+| `gameVerdict` | `refused`, `retiring` | What the game's own mod loader does with this evidence. `refused`: it will not enable the mod. `retiring`: allowed today, announced for removal (the pack records no `retiring` verdict at the moment; the game's announced removal of `dynamic-code`, `native`, `reflection-external` and `threads` took effect, see below). Absent when the pack records no verdict for the report's game. |
 | `occurrences` | integer | How many matches of this rule and matched target in the same assembly the finding stands for. The finding names the first one (lowest method token, then IL offset). Absent when the finding is a single match. See [Folded findings](#folded-findings). |
 
 Verdicts are recorded per game (`gameVerdicts` on a rule), and rules may also carry per-game `gameSeverities` overrides. Today only `probably-stolen` has verdicts, taken from that game's in-game mod scanner. `duckov` has none, so its findings carry a severity only.
@@ -22,14 +22,15 @@ Callers may set `role: "library"` on bundled third-party dependency entries in `
 
 | Rules | Category | Reports |
 | --- | --- | --- |
-| `SD-PROCESS-001..004`, `007` | `process` | `Process.Start`, other `System.Diagnostics.Process` and `ProcessStartInfo` use, read-only current-process inspection (`SD-PROCESS-007`, `notice` by default, `critical` for `probably-stolen`), and `Application.OpenURL`. A literal or `http(s)`-prefixed formatted/concatenated URL is a `notice`; any other argument, including a computed one, is `critical`. |
-| `SD-FILE-001/002` | `files` | Destructive and general file access. |
+| `SD-PROCESS-001..004`, `007`, `008` | `process` | `Process.Start`, other `System.Diagnostics.Process` and `ProcessStartInfo` use, read-only current-process inspection (`SD-PROCESS-007`, `notice` by default, `critical` for `probably-stolen`), and `Application.OpenURL`. A literal or `http(s)`-prefixed formatted/concatenated URL is a `notice`; any other argument, including a computed one, is `critical`. `SD-PROCESS-008` is the game's own shell-open helpers (`PaperEditorFiles.OpenFolder` / `OpenFile`, `ModUIManager.OpenModFolder`), which the game treats like `Process`. |
+| `SD-FILE-001..003` | `files` | Destructive and general file access. `SD-FILE-003` is the game helpers that touch files on the caller's behalf: every `SaveFiles` method, `CsvExport.ExportToFile`, `DseCecil` and `StarphaseTools.Core` `JsonUtils`. |
 | `SD-NET-001/002` | `network` | Sockets, HTTP and web clients (`System.Net.Mime` excluded), plus `WebSocketSharp` and `LiteNetLib.NetManager`. |
 | `SD-DYNLOAD-001..004` | `dynamic-code` | Assembly loading, `System.Reflection.Emit`, expression compilation, `Activator.CreateInstance` by name, native `LoadLibrary`/`dlopen` P/Invokes, and non-`None` `Newtonsoft.Json` `TypeNameHandling`. `Activator.CreateInstance(Type)` is not matched. |
 | `SD-PINVOKE-001`, `SD-NATIVE-001..003` | `native` | P/Invoke declarations, `Marshal` calls, `calli`, pointer-typed signatures and fields. |
-| `SD-REFLECT-001..003` | `reflection-external` | Reflection that reaches a runtime, engine or patch-library type, and reflection with a computed type name. The member looked up is also run against the call rules, so `typeof(File).GetMethod("Delete")` reads like `File.Delete`. |
-| `SD-THREAD-001` | `threads` | New threads and `Task.Run`. `Task.Delay` is not listed: it only waits on a timer. |
+| `SD-REFLECT-001..004` | `reflection-external` | Reflection that reaches a runtime, engine or patch-library type, and reflection with a computed type name. The member looked up is also run against the call rules, so `typeof(File).GetMethod("Delete")` reads like `File.Delete`. `SD-REFLECT-004` is any call into the developer console (`QFSW.QC`), whose `InvokeCommand` runs a string; showing, hiding and logging to the console (`QuantumConsole.Instance`, `Activate`, `Deactivate`, `Toggle`, `LogToConsole`, `ClearConsole`) is not reported. |
+| `SD-THREAD-001` | `threads` | New threads, timers, `Parallel.*`, `Task.Run`, `new Task`, `Task.Start`, `Task.Delay`, `ContinueWith` and `TaskFactory.StartNew`: code the game cannot stop when it stops the mod. `StartCoroutine`, `Invoke` and `InvokeRepeating` on a `MonoBehaviour` that is not the mod's own are also threads for the game, but the scanner does not see the receiver and does not report them. |
 | `SD-STEAM-001..007` | `steam`, `steam-auth` | Steamworks calls. Read-only use is a `notice`. Account calls, workshop writes, native `steam_api` imports and Steam internals strings are `critical` and `refused` for Probably Stolen. Voice capture (`SD-STEAM-007`: `StartVoiceRecording`, `GetVoice`, `GetAvailableVoice`) is a `warning`, and `critical`/`refused` for Probably Stolen as before. `ModHelper` auth tickets are a `warning`. |
+| `SD-LOADER-001` | `loader-target` | Calls to the game's trust-layer write methods (`ModLoader.SetModEnabled`, `ReorderMods`, `ForgetMod`, `ApproveAndEnable`, `SetDeveloperMode`; `ModTrust.Approve`, `Refresh`, `Revoke`, `MarkStopped`, `SetDeveloperMode`, `StoreFolderHash`; `ModTrustList.LoadUnsigned`, `TryFetchBlocking`; `ModWorkshop.Unsubscribe`). `critical`, `refused` for `probably-stolen`. Reading the loader (`ModLoader.Mods`, `IsModEnabled`, `ModTrust.Get`, `ModTrustList.Check`) is not reported. |
 | `SD-CRED-001` | `credential-access` | String constants naming browser or wallet credential stores. A name counts in full only as a whole path word (`wordBoundary`): `/Cookies` does, `/CookieSpirit` does not. A match inside a longer word is still reported, as a `notice` with no game verdict. |
 | `SD-PAYLOAD-001/002` | `payload` | An embedded executable (MZ, ELF, Mach-O), and a bundled Harmony, MonoMod or Cecil. An embedded executable or a scanned assembly that is on the [allowlist](#allowlist) (unmodified official builds) is not an unknown payload: it reports once under `SD-PAYLOAD-002` (`notice` by default, `critical`/`refused` for `probably-stolen`). |
 | `SD-OBFUSC-001..010` | `obfuscation` | Code the scanner cannot read, packed resource archives (`SD-OBFUSC-007`, `warning` by default), small static lookup tables (`SD-OBFUSC-008`, `notice`), machine-renamed identifiers (`SD-OBFUSC-009`) and control-flow flattening (`SD-OBFUSC-010`); see below. |
@@ -136,7 +137,7 @@ python3 scripts/allowlist.py add path/to/file.dll --name Lib --version 1.2 --ori
 
 - Hashing, random numbers and weak-algorithm findings (MD5, SHA-1, DES as a weakness) are not reported.
 - Folder-level payload and opaque-file checks. They need the host to stage the files and are not part of the managed scan.
-- Harmony attribute analysis, `UnpatchAll` and loader targets.
+- Harmony attribute analysis (patch targets named in `[HarmonyPatch]`, including patches on `GunModPlacements`, the loader and trust types, libraries the game ships such as `Newtonsoft.Json`), `UnpatchAll` with a null or `"*"` id, and `ES3` writes to the player's approval keys. Only calls to the trust-layer write methods are reported (`SD-LOADER-001`).
 - Type names written bare, without an assembly, in reflection are not resolved against the game's assemblies.
 - A "literal" argument is only reported when the stack analysis can prove it. It gives up at branches, so a computed verdict can be a false positive but a literal verdict is never invented.
 

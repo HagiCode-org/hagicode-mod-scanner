@@ -178,6 +178,7 @@ public class ExecutionAndSteamRuleTests
         var com = asm.Method(Rt, "System.Runtime.InteropServices", "Marshal", "GetActiveObject", Sig.Object, false, Sig.String);
         var run = asm.Method(Rt, "System.Threading.Tasks", "Task", "Run", Sig.Object, false, Sig.Object);
         var whenAll = asm.Method(Rt, "System.Threading.Tasks", "Task", "WhenAll", Sig.Object, false, Sig.Object);
+        var delay = asm.Method(Rt, "System.Threading.Tasks", "Task", "Delay", Sig.Object, false, Sig.Int32);
         var thread = asm.Method(Rt, "System.Threading", "Thread", ".ctor", Sig.Void, instance: true, Sig.Object);
         var sleep = asm.Method(Rt, "System.Threading", "Thread", "Sleep", Sig.Void, false, Sig.Int32);
         var call = asm.IndirectSignature();
@@ -191,6 +192,7 @@ public class ExecutionAndSteamRuleTests
             c.Method("Marshal", il => { il.LoadConstantI4(8); il.Call(alloc); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
             c.Method("Com", il => { il.LoadString(asm.Str("Excel.Application")); il.Call(com); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
             c.Method("TaskRun", il => { il.OpCode(ILOpCode.Ldnull); il.Call(run); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
+            c.Method("TaskDelay", il => { il.LoadConstantI4(1); il.Call(delay); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
             c.Method("TaskWhenAll", il => { il.OpCode(ILOpCode.Ldnull); il.Call(whenAll); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
             c.Method("NewThread", il => { il.OpCode(ILOpCode.Ldnull); il.OpCode(ILOpCode.Newobj); il.Token(thread); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
             c.Method("Sleep", il => { il.LoadConstantI4(1); il.Call(sleep); il.OpCode(ILOpCode.Ret); });
@@ -209,6 +211,7 @@ public class ExecutionAndSteamRuleTests
         Assert.Equal(["SD-NATIVE-001"], Ids(report, "Marshal"));
         Assert.Equal(["SD-REFLECT-002"], Ids(report, "Com"));
         Assert.Equal(["SD-THREAD-001"], Ids(report, "TaskRun"));
+        Assert.Equal(["SD-THREAD-001"], Ids(report, "TaskDelay"));
         Assert.Empty(Ids(report, "TaskWhenAll"));
         Assert.Equal(["SD-THREAD-001"], Ids(report, "NewThread"));
         Assert.Empty(Ids(report, "Sleep"));
@@ -217,7 +220,76 @@ public class ExecutionAndSteamRuleTests
         Assert.Equal(["SD-NATIVE-003"], Ids(report, "PointerLocal"));
 
         Assert.All(report.Findings.Where(f => f.Category is "dynamic-code" or "native" or "threads" or "reflection-external"),
-            f => { Assert.Equal("warning", f.Severity); Assert.Equal("retiring", f.GameVerdict); });
+            f => { Assert.Equal("critical", f.Severity); Assert.Equal("refused", f.GameVerdict); });
+    }
+
+    [Fact]
+    public void TheRefusedCapabilitiesStayWarningsForAGameWithoutVerdicts()
+    {
+        var asm = new RawAssembly("Mod");
+        var run = asm.Method(Rt, "System.Threading.Tasks", "Task", "Run", Sig.Object, false, Sig.Object);
+        var alloc = asm.Method(Rt, "System.Runtime.InteropServices", "Marshal", "AllocHGlobal", Sig.Object, false, Sig.Int32);
+        asm.Class("Fx", "Entry", c =>
+        {
+            c.Method("TaskRun", il => { il.OpCode(ILOpCode.Ldnull); il.Call(run); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
+            c.Method("Marshal", il => { il.LoadConstantI4(8); il.Call(alloc); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
+        });
+
+        var report = Scan(asm, "duckov");
+
+        Assert.Equal(2, report.Findings.Count);
+        Assert.All(report.Findings, f => { Assert.Equal("warning", f.Severity); Assert.Null(f.GameVerdict); });
+    }
+
+    [Fact]
+    public void HelpersTheGameRestrictsAreReportedUnderTheRuleTheGameNamesForThem()
+    {
+        var asm = new RawAssembly("Mod");
+        const string Game = "Assembly-CSharp";
+        var saveFile = asm.Method(Game, "", "SaveFiles", "RestoreFromHistory", Sig.Void);
+        var export = asm.Method(Game, "", "CsvExport", "ExportToFile", Sig.Void);
+        var otherExport = asm.Method(Game, "", "CsvExport", "ToString", Sig.Void);
+        var open = asm.Method(Game, "", "PaperEditorFiles", "OpenFolder", Sig.Void);
+        var openMods = asm.Method(Game, "", "ModUIManager", "OpenModFolder", Sig.Void);
+        var invoke = asm.Method("QFSW.QC", "QFSW.QC", "QuantumConsole", "InvokeCommand", Sig.Void);
+        var toggle = asm.Method("QFSW.QC", "QFSW.QC", "QuantumConsole", "Toggle", Sig.Void);
+        var approve = asm.Method(Game, "", "ModTrust", "Approve", Sig.Void);
+        var readMods = asm.Method(Game, "", "ModLoader", "IsModEnabled", Sig.Bool);
+        asm.Class("Fx", "Entry", c =>
+        {
+            void Calls(string name, params MemberReferenceHandle[] calls) => c.Method(name, il =>
+            {
+                foreach (var call in calls) il.Call(call);
+                il.OpCode(ILOpCode.Ret);
+            });
+            Calls("Save", saveFile);
+            Calls("Export", export);
+            Calls("OtherExport", otherExport);
+            Calls("Open", open);
+            Calls("OpenMods", openMods);
+            Calls("Console", invoke);
+            Calls("ConsoleToggle", toggle);
+            Calls("Trust", approve);
+            Calls("ReadsLoader", readMods);
+        });
+
+        var report = Scan(asm);
+
+        Assert.Equal(["SD-FILE-003"], Ids(report, "Save"));
+        Assert.Equal(["SD-FILE-003"], Ids(report, "Export"));
+        Assert.Empty(Ids(report, "OtherExport"));
+        Assert.Equal(["SD-PROCESS-008"], Ids(report, "Open"));
+        Assert.Equal(["SD-PROCESS-008"], Ids(report, "OpenMods"));
+        Assert.Equal(["SD-REFLECT-004"], Ids(report, "Console"));
+        Assert.Empty(Ids(report, "ConsoleToggle"));
+        Assert.Equal(["SD-LOADER-001"], Ids(report, "Trust"));
+        Assert.Empty(Ids(report, "ReadsLoader"));
+
+        Assert.All(report.Findings.Where(f => f.RuleId != "SD-FILE-003"),
+            f => { Assert.Equal("critical", f.Severity); Assert.Equal("refused", f.GameVerdict); });
+        Assert.All(report.Findings.Where(f => f.RuleId == "SD-FILE-003"),
+            f => { Assert.Equal("warning", f.Severity); Assert.Null(f.GameVerdict); });
+        Assert.Equal("loader-target", Assert.Single(report.Findings, f => f.RuleId == "SD-LOADER-001").Category);
     }
 
     [Fact]
@@ -350,7 +422,8 @@ public class ExecutionAndSteamRuleTests
         Assert.Equal(["SD-DYNLOAD-003", "SD-PINVOKE-001"], Ids(report, "LoadUnix"));
         Assert.Equal(["SD-PINVOKE-001"], Ids(report, "Tick"));
         Assert.Equal("critical", report.Findings.First(f => f.RuleId == "SD-PROCESS-006").Severity);
-        Assert.Equal("warning", report.Findings.First(f => f.RuleId == "SD-DYNLOAD-003").Severity);
+        Assert.Equal("critical", report.Findings.First(f => f.RuleId == "SD-DYNLOAD-003").Severity);
+        Assert.Equal("refused", report.Findings.First(f => f.RuleId == "SD-DYNLOAD-003").GameVerdict);
     }
 
     [Fact]

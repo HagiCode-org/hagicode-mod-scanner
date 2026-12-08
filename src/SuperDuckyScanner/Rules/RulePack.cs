@@ -145,7 +145,7 @@ public sealed class RulePack
     {
         "files", "network", "process", "dynamic-code", "native", "reflection-external", "steam",
         "steam-auth", "threads", "obfuscation", "payload", "credential-access", "crypto", "anti-analysis",
-        "persistence", "exfiltration", "injection", "input-capture", "recon",
+        "persistence", "exfiltration", "injection", "input-capture", "recon", "loader-target",
     };
 
     public static readonly IReadOnlySet<string> KnownSeverities = new HashSet<string>(StringComparer.Ordinal)

@@ -17,7 +17,7 @@ The scanner never runs the mod. It reads PE metadata and IL from disk, and it de
 ## Features
 
 - **Static, offline analysis.** It works from files on disk and does not execute the mod under analysis.
-- **Built-in rules** for files, network, process, dynamic loading, native calls, reflection, threads, Steam API use, credential strings, cryptography, anti-analysis, persistence, exfiltration endpoints, process injection and input capture, in one versioned rule pack that also inherits rules from [capa-rules](https://github.com/mandiant/capa-rules) (Apache-2.0). Each finding is graded by severity and, per game, by what the game's own loader does with it. See [docs/rules.md](docs/rules.md).
+- **Built-in rules** for files, network, process, dynamic loading, native calls, reflection, threads, calls into the game's mod loader and trust layer, Steam API use, credential strings, cryptography, anti-analysis, persistence, exfiltration endpoints, process injection and input capture, in one versioned rule pack that also inherits rules from [capa-rules](https://github.com/mandiant/capa-rules) (Apache-2.0). Each finding is graded by severity and, per game, by what the game's own loader does with it. See [docs/rules.md](docs/rules.md).
 - **Unreadable code is warned about.** Obfuscated identifiers, opaque or executable resources, undecodable IL and bundled patch frameworks are reported and leave coverage partial.
 - **Evidence, not verdicts.** Each finding names its rule, the matched API, the method and the assembly. A report shows that code *can* make a call, not that it does something harmful.
 - **Coverage stated per scan.** Every report lists the files analyzed and the gaps in what could be read.
