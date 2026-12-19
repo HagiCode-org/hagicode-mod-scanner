@@ -53,9 +53,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # The publish and build steps above leave MSBuild and compiler servers running, and they keep
+          # dotnet.exe locked, so the installer cannot replace it ("being used by another process").
+          dotnet build-server shutdown
           $root = Split-Path -Parent (Get-Command dotnet).Source
-          Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
-          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Runtime dotnet -Version 10.0.15 -InstallDir $root
+          if (-not (dotnet --list-runtimes | Select-String -SimpleMatch 'Microsoft.NETCore.App 10.0.15')) {
+            Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+            & "$env:RUNNER_TEMP\dotnet-install.ps1" -Runtime dotnet -Version 10.0.15 -InstallDir $root
+          }
           "SUPERDUCKY_SMOKE_DOTNET_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Prepare the Windows Host test snapshot
