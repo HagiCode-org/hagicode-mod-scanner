@@ -15,7 +15,7 @@ The sources were ported from the SuperDucky working tree (see `docs/development.
 
 ## Working Directory
 
-Run commands from `repos/hagicode-mod-scanner/`.
+Run commands from the repository root (the folder that holds `HagiCode.ModScanner.slnx`).
 
 ## Key Commands
 
