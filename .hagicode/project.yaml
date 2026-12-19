@@ -1,3 +1,4 @@
 skillKits:
 - security
 - game-modding
+- hagicode-extend: { workflow: local-hub-source }
