@@ -1,6 +1,6 @@
 # Built-in rules
 
-The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.9.0`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
+The scanner ships one versioned rule pack, `rules/built-in-rules.v1.json` (ruleSetVersion `1.9.1`, schemaVersion `1`). It reads PE metadata and IL only; it never runs the mod. A finding says the code *can* do something, not that it does.
 
 ## Report fields
 
@@ -37,7 +37,7 @@ Callers may set `role: "library"` on bundled third-party dependency entries in `
 | `SD-CRYPTO-001..006` | `crypto` | Symmetric ciphers (AES, Rijndael, DES, 3DES, RC2, ChaCha20-Poly1305, `CryptoStream`), asymmetric ones (RSA, DSA, ECDSA, ECDH), DPAPI (`ProtectedData`, a `warning` because stealers use it to open browser stores), third-party libraries (BouncyCastle, libsodium wrappers), native crypto imports (`bcrypt`, `crypt32`, `CryptEncrypt`), and cipher tables in static data. Hashing and random numbers are not reported. All `notice` except DPAPI. |
 | `SD-ANTI-001..003` | `anti-analysis` | Debugger checks (managed and native) and strings naming VMs, sandboxes and analysis tools. |
 | `SD-PERSIST-001` | `persistence` | Strings for Run keys, startup folders, scheduled tasks, autostart and cron. |
-| `SD-EXFIL-001` | `exfiltration` | Strings for webhooks, bot APIs and anonymous file hosts. |
+| `SD-EXFIL-001` | `exfiltration` | Strings for webhooks, bot APIs and anonymous file hosts. An address counts in full only when it is not cut out of a longer word (`wordBoundary`): `https://transfer.sh/x` does, the key `broker.ivy.transfer.short` does not. A match inside a longer word is still reported, as a `notice`. |
 | `SD-RECON-001/002` | `recon` | Machine and user identifiers, WMI queries, MAC addresses; public-IP lookup services. |
 | `SD-INJECT-001/002` | `injection` | Native process-injection imports (`WriteProcessMemory`, `CreateRemoteThread` and similar); executable-memory imports (`VirtualAlloc`, `VirtualProtect`). |
 | `SD-INPUT-001..003` | `input-capture` | Keyboard hooks and polling, clipboard access, screenshots, microphone and camera. |
