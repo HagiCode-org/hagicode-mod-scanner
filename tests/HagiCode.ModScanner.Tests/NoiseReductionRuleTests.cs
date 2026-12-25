@@ -6,8 +6,9 @@ using Xunit;
 namespace SuperDucky.Scanner.Tests;
 
 /// <summary>
-/// Credential-store names count in full only as whole path words, and Steam voice calls are not account calls.
-/// Both were found when scanning tModLoader mods: "/CookieSpirit" matched "/cookies", and voice mods were critical.
+/// Credential-store names and upload addresses count in full only as whole words, and Steam voice calls are not account
+/// calls. Found when scanning real mods: "/CookieSpirit" matched "/cookies", "broker.ivy.transfer.short" matched
+/// "transfer.sh", and voice mods were critical.
 /// </summary>
 public class NoiseReductionRuleTests
 {
@@ -44,6 +45,28 @@ public class NoiseReductionRuleTests
         Assert.Equal("SD-CRED-001", texture.RuleId);
         Assert.Equal("notice", texture.Severity);
         Assert.Null(texture.GameVerdict);
+    }
+
+    [Fact]
+    public void AnUploadHostInsideALongerWordIsOnlyANotice()
+    {
+        var asm = new RawAssembly("Mod");
+        asm.Class("Fx", "Entry", c =>
+        {
+            void Text(string name, string value) => c.Method(name, il => { il.LoadString(asm.Str(value)); il.OpCode(ILOpCode.Pop); il.OpCode(ILOpCode.Ret); });
+            Text("Localization", "broker.ivy.transfer.short");
+            Text("Upload", "https://transfer.sh/report.zip");
+            Text("Subdomain", "https://store1.gofile.io/uploadFile");
+            Text("Bot", "https://api.telegram.org/bot123456:abc/sendDocument");
+        });
+
+        var report = ExecutionAndSteamRuleTests.Scan(asm);
+
+        var localization = Assert.Single(report.Findings, f => f.Method.Name == "Localization");
+        Assert.Equal("SD-EXFIL-001", localization.RuleId);
+        Assert.Equal("notice", localization.Severity);
+        foreach (var name in new[] { "Upload", "Subdomain", "Bot" })
+            Assert.Equal("critical", Assert.Single(report.Findings, f => f.Method.Name == name).Severity);
     }
 
     [Fact]

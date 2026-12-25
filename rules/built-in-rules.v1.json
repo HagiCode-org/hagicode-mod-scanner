@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "ruleSetVersion": "1.9.0",
+  "ruleSetVersion": "1.9.1",
   "rules": [
     {
       "id": "SD-PROCESS-001",
@@ -638,6 +638,7 @@
       "explanationKey": "scan.rule.exfiltration",
       "kind": "string",
       "severity": "critical",
+      "wordBoundary": true,
       "tags": [ "attack:T1567" ],
       "patterns": [ "discord.com/api/webhooks", "discordapp.com/api/webhooks", "ptb.discord.com/api/webhooks", "canary.discord.com/api/webhooks", "api.telegram.org/bot", "hooks.slack.com/services/", "oapi.dingtalk.com/robot/send", "open.feishu.cn/open-apis/bot/v2/hook", "qyapi.weixin.qq.com/cgi-bin/webhook", "pastebin.com/api", "paste.ee", "hastebin.com", "transfer.sh", "anonfiles", "gofile.io", "file.io/", "catbox.moe", "0x0.st", "webhook.site", "pipedream.net", "requestbin", "ngrok.io", "ngrok-free.app", "trycloudflare.com" ]
     },
